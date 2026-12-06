@@ -79,18 +79,18 @@ def arbitrage_cards(rep, vs) -> list[Card]:
     # ---------------- butterfly
     bf = rep.butterfly
     if bf.empty:
-        out = f"Superato su {s['n_maturities']} maturità (griglia k ∈ [{s['k_range'][0]:.1f}; {s['k_range'][1]:.1f}])."
+        out = f"Superato su {s['n_maturities']} maturity (griglia k ∈ [{s['k_range'][0]:.1f}; {s['k_range'][1]:.1f}])."
         sev, act, interp = "info", "", ("Densità implicita non negativa ovunque: la superficie è utilizzabile per "
                                         "prezzare digitali, barriere e payoff sensibili alla densità.")
     else:
         inside = s.get("butterfly_inside_n", 0)
         worst = bf.loc[bf["g"].idxmin()]
-        out = (f"**Violato** in {len(bf)} punti ({_zone_text(bf)}). Caso peggiore: {worst['maturità']}, "
+        out = (f"**Violato** in {len(bf)} punti ({_zone_text(bf)}). Caso peggiore: {worst['maturity']}, "
                f"moneyness {worst['moneyness']:.0%} (strike {worst['strike']:.0f}), g={worst['g']:.3g}, "
                f"butterfly da 50 punti = {worst['butterfly_pti']:.2f} punti ({worst['butterfly_cash']:.0f} {getattr(vs, 'currency', 'EUR')} per contratto).")
-        mats = ", ".join(bf["maturità"].unique()[:8])
+        mats = ", ".join(bf["maturity"].unique()[:8])
         cause_data = rep.summary.get("market_butterfly_n", 0) > 0
-        interp = (f"Maturità coinvolte: {mats}. Una g(k) negativa significa densità negativa: un butterfly avrebbe "
+        interp = (f"Maturity coinvolte: {mats}. Una g(k) negativa significa densità negativa: un butterfly avrebbe "
                   "costo negativo (arbitraggio). ")
         if cause_data:
             interp += "Anche i settlement grezzi violano la convessità: la causa è (anche) **nei dati**. "
@@ -112,7 +112,7 @@ def arbitrage_cards(rep, vs) -> list[Card]:
     # ---------------- calendar
     cal = rep.calendar
     if cal.empty:
-        out, sev, act = "Superato: la varianza totale cresce con la maturità per ogni moneyness.", "info", ""
+        out, sev, act = "Superato: la varianza totale cresce con la maturity per ogni moneyness.", "info", ""
         interp = ("Varianze forward non negative: coerente per prodotti forward-start, cliquet, autocallable "
                   "e per l'interpolazione in tempo.")
     else:
@@ -145,7 +145,7 @@ def arbitrage_cards(rep, vs) -> list[Card]:
     wdf = rep.wings
     bad = wdf[~wdf["ok"]] if not wdf.empty else wdf
     cards.append(Card("Ali (formula di Lee)", DEF_LEE,
-                      "Pendenze entro i limiti su tutte le maturità." if bad.empty else
+                      "Pendenze entro i limiti su tutte le maturity." if bad.empty else
                       f"**{len(bad)} ali** con pendenza > 2.",
                       "Ali coerenti: l'estrapolazione a strike lontani non genera prezzi incoerenti." if bad.empty
                       else "Ali troppo ripide: prezzi di opzioni molto OTM sovrastimati e momenti infiniti.",
@@ -206,7 +206,7 @@ def surface_summary(vs, arb_rep=None, quality=None, density_ok: bool | None = No
         "; **curvatura** (butterfly 90/100/110): " + ", ".join(f"{k} {v[1] * 100:.2f} pti" for k, v in sk.items()) + ".",
     ]
     if sk["3M"][0] > sk["5Y"][0]:
-        lines.append("Lo skew si appiattisce con la maturità (in varianza totale cresce più lentamente del livello), "
+        lines.append("Lo skew si appiattisce con la maturity (in varianza totale cresce più lentamente del livello), "
                      "comportamento tipico degli indici azionari.")
     f = vs.fwd
     if f["div_yield"].notna().any():

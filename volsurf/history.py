@@ -1,6 +1,6 @@
 """Analisi delle variazioni della superficie tra due date o su una serie di date.
 
-Il confronto è fatto a **maturità costante** (tenor 1M, 3M, ...) e **moneyness forward
+Il confronto è fatto a **maturity costante** (tenor 1M, 3M, ...) e **moneyness forward
 costante**, perché le scadenze quotate "scorrono" nel tempo: confrontare la stessa
 scadenza in due giorni diversi mescola l'effetto del tempo che passa (roll-down).
 """

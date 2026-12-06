@@ -58,7 +58,7 @@ def build(code: str) -> Path:
        """3. **Volatilità implicite grezze** (Black-76) e filtri
 4. **Qualità dei dati**
 5. **Metodi** di costruzione dello smile, dal più semplice al più sofisticato
-6. **Matrice/superficie** (moneyness × maturità), **confini** non quotati
+6. **Matrice/superficie** (moneyness × maturity), **confini** non quotati
 7. **Consistenza finanziaria** (arbitraggio) e lettura automatica della superficie
 8. **Interrogazione** per strike/moneyness e scadenza
 9. **Analisi**: densità e probabilità, var swap, vol locale, realizzata vs implicita
@@ -262,7 +262,7 @@ display((vol*100).round(2))
 (stat != "interpolato").mean().mean()
 """)
     code_("""
-# superficie 3D densa (moneyness 65–140%, maturità da 1M all'ultima scadenza, asse in √T) e settlement sovrapposti
+# superficie 3D densa (moneyness 65–140%, maturity da 1M all'ultima scadenza, asse in √T) e settlement sovrapposti
 Tg = np.geomspace(1/12, max(vs.Ts[-1], 2.0), 48); mg = np.arange(65, 140.01, 2.5)
 zg = vs.vol_k(np.log(mg/100)[None, :], Tg[:, None]) * 100
 u = vs.points[vs.points.used & vs.points.moneyness.between(0.65, 1.40)]

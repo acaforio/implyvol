@@ -271,7 +271,7 @@ class VolSurface:
         return pd.DataFrame(rows).sort_values("T").reset_index(drop=True)
 
     def grid(self, moneyness=None, tenors=None, include_expiries=True, base=None):
-        """Matrice vol (righe=maturità, colonne=moneyness) + matrice di stato + strike."""
+        """Matrice vol (righe=maturity, colonne=moneyness) + matrice di stato + strike."""
         base = base or self.settings.moneyness_base
         mny = np.asarray(moneyness if moneyness is not None else DEFAULT_MONEYNESS, float)
         pil = self.pillars(tenors, include_expiries)
@@ -283,7 +283,7 @@ class VolSurface:
             stat.append(self.status(k, np.full_like(k, T)))
             strikes.append(K)
         cols = [f"{m * 100:g}%" for m in mny]
-        idx = pd.Index([f"{l} ({T:.2f}y)" for l, T in zip(pil["label"], pil["T"])], name="maturità")
+        idx = pd.Index([f"{l} ({T:.2f}y)" for l, T in zip(pil["label"], pil["T"])], name="maturity")
         return (pd.DataFrame(vols, index=idx, columns=cols),
                 pd.DataFrame(stat, index=idx, columns=cols),
                 pd.DataFrame(strikes, index=idx, columns=cols), pil)

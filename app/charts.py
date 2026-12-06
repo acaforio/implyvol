@@ -104,7 +104,7 @@ def surface3d_pro(x, y, z, points: pd.DataFrame | None = None, ztitle="vol impli
                   camera="prospettiva", colorbar_title="vol %", log_T=False, diverging=False,
                   xtitle="moneyness K/F (%)"):
     """Superficie 3D con reticolo, curve di livello e punti di mercato sovrapposti.
-    x: moneyness (%), y: maturità (anni), z[i, j] valore per y[i], x[j]. points: colonne x, y, z, label.
+    x: moneyness (%), y: maturity (anni), z[i, j] valore per y[i], x[j]. points: colonne x, y, z, label.
     La scala colori è tagliata al 2°–98° percentile, così le ali estreme non appiattiscono i colori."""
     yy = np.sqrt(y) if log_T else y
     zmin, zmax = float(np.nanmin(z)), float(np.nanmax(z))
@@ -125,7 +125,7 @@ def surface3d_pro(x, y, z, points: pd.DataFrame | None = None, ztitle="vol impli
         lighting=dict(ambient=0.7, diffuse=0.65, specular=0.18, roughness=0.75, fresnel=0.1),
         lightposition=dict(x=-1000, y=-2000, z=3000),
         customdata=np.broadcast_to(np.asarray(y, float)[:, None], z.shape)[..., None],
-        hovertemplate="moneyness %{x:.1f}%<br>maturità %{customdata[0]:.2f} anni<br>"
+        hovertemplate="moneyness %{x:.1f}%<br>maturity %{customdata[0]:.2f} anni<br>"
                       + ztitle.split(" (")[0] + " %{z:.2f}<extra></extra>", name="superficie"))
     if points is not None and len(points):
         py = np.sqrt(points["y"]) if log_T else points["y"]
@@ -149,7 +149,7 @@ def surface3d_pro(x, y, z, points: pd.DataFrame | None = None, ztitle="vol impli
         legend=dict(x=0.01, y=0.99, bgcolor="rgba(0,0,0,0)", font=dict(color=INK2)),
         hoverlabel=dict(bgcolor=HOVER_BG, bordercolor=HOVER_BORDER, font=dict(color=INK, family=FONT)),
         scene=dict(xaxis=dict(title=xtitle, **ax),
-                   yaxis=dict(title="maturità", **ax, **yticks),
+                   yaxis=dict(title="maturity", **ax, **yticks),
                    zaxis=dict(title=ztitle, range=[zmin - pad, zmax + pad], **ax),
                    aspectratio=dict(x=1.45, y=1.3, z=0.72),
                    camera=dict(eye=eyes.get(camera, eyes["prospettiva"]), center=dict(x=0, y=0, z=-0.12))))
@@ -164,7 +164,7 @@ def term_structure(ind: pd.DataFrame, height=300):
         fig.add_trace(go.Scatter(x=T, y=ind[col] * 100, mode="lines+markers", name=f"vol {lab}",
                                  line=dict(color=SERIES[n], width=2), marker=dict(size=7),
                                  customdata=ind.index, hovertemplate="%{customdata}: %{y:.2f}%<extra>" + lab + "</extra>"))
-    fig = _layout(fig, None, "maturità", "vol (%)", height)
+    fig = _layout(fig, None, "maturity", "vol (%)", height)
     fig.update_xaxes(type="log", tickvals=[1 / 12, 0.25, 0.5, 1, 2, 3, 5, 7],
                      ticktext=["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y"])
     return fig

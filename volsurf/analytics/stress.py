@@ -18,7 +18,7 @@ DEFINITION = """**Scenari di stress.** La superficie viene deformata con shock i
   moneyness sulla scadenza 1 anno, meno sulle scadenze lunghe (dove lo skew in vol è naturalmente più piatto),
   limitato a ±1,3·s sulle ali (uno shock lineare illimitato porterebbe le vol delle ali a zero);
 - **term structure**: Δσ(T) = t·√(0,25/T) (limitato a 3t): shock pieno a 3 mesi che decade con la radice
-  della maturità (le vol brevi si muovono di più);
+  della maturity (le vol brevi si muovono di più);
 - **spot**: l'indice si muove di x%; con *sticky strike* la vol di ogni strike resta invariata, con *sticky
   moneyness* lo smile si sposta con il forward (la vol di uno strike fisso cambia lungo lo skew).
 - **storico**: si applica la variazione osservata tra due date (Δvol per tenor×moneyness e Δ spot).

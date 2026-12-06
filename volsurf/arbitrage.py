@@ -67,17 +67,17 @@ def check_surface(vs, k_grid=None, strike_step: float = 50.0, tol_g: float = -1e
         label = _label(vs, T)
         zone = vs.status(k, np.full_like(k, T))
         for j in np.where(g < tol_g)[0]:
-            bf.append({"maturità": label, "T": T, "k": k[j], "moneyness": np.exp(k[j]), "strike": K[j],
+            bf.append({"maturity": label, "T": T, "k": k[j], "moneyness": np.exp(k[j]), "strike": K[j],
                        "g": g[j], "butterfly_pti": fly[j], "butterfly_cash": fly[j] * mult,
                        "vol": iv[j], "zona": "dentro il quotato" if zone[j] == "interpolato" else zone[j]})
         bad_v = (slope > 1e-6) | (slope < -DF - 1e-6)
         for j in np.where(bad_v)[0]:
-            vert.append({"maturità": label, "T": T, "k": k[j], "strike": K[j], "dC/dK": slope[j], "DF": DF})
+            vert.append({"maturity": label, "T": T, "k": k[j], "strike": K[j], "dC/dK": slope[j], "DF": DF})
         # ali di Lee
         for side, kk in (("sinistra", np.array([-3.0, -2.9])), ("destra", np.array([2.0, 2.1]))):
             ww = vs.total_var(kk, np.full_like(kk, T))
             s = (ww[1] - ww[0]) / (kk[1] - kk[0])
-            wings.append({"maturità": label, "T": T, "ala": side, "pendenza dw/dk": s,
+            wings.append({"maturity": label, "T": T, "ala": side, "pendenza dw/dk": s,
                           "ok": abs(s) <= 2.0 + 1e-9})
     # calendar
     cal = []
@@ -159,7 +159,7 @@ def check_market(points: pd.DataFrame, tick: float = 0.1) -> tuple[pd.DataFrame,
 
 def arbitrage_mask(vs, vol_grid: pd.DataFrame, pillars: pd.DataFrame, moneyness, base="forward"):
     """Matrice booleana (stessa forma della griglia) con le celle in violazione butterfly
-    o calendar (rispetto alla maturità successiva)."""
+    o calendar (rispetto alla maturity successiva)."""
     mny = np.asarray(moneyness, float)
     Ts = pillars["T"].to_numpy()
     mask = np.zeros((len(Ts), len(mny)), bool)

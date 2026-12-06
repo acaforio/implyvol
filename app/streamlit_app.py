@@ -366,7 +366,7 @@ def panel_dashboard():
     left, right = st.columns([2.15, 1], gap="medium")
     with left:
         with st.container(border=True):
-            sect("Superficie di volatilità", f"moneyness {MNY} × maturità · trascina per ruotare, rotella per lo zoom")
+            sect("Superficie di volatilità", f"moneyness {MNY} × maturity · trascina per ruotare, rotella per lo zoom")
             kind, cam, pts, sq = surface_controls("dash")
             st.plotly_chart(surface_figure(kind, cam, pts, sq, 610), width="stretch",
                             config={"displaylogo": False})
@@ -420,10 +420,10 @@ PV dividendi = S − DF·F, dividend yield q = r − ln(F/S)/T. Tutte le vol imp
                                     "div. yield": "{:.2%}", "PV dividendi": "{:,.1f}", "residuo PCP": "{:.3f}"}),
                  width="stretch", hide_index=True)
     c1, c2 = st.columns(2)
-    c1.plotly_chart(charts.lines(fw.assign(T=fw["T"]), "T", ["F"], ylab="forward", xlab="maturità (anni)"),
+    c1.plotly_chart(charts.lines(fw.assign(T=fw["T"]), "T", ["F"], ylab="forward", xlab="maturity (anni)"),
                     width="stretch")
     if fw["div_pv"].notna().any():
-        c2.plotly_chart(charts.lines(fw, "T", ["div_pv"], ylab="PV dividendi (punti indice)", xlab="maturità (anni)"),
+        c2.plotly_chart(charts.lines(fw, "T", ["div_pv"], ylab="PV dividendi (punti indice)", xlab="maturity (anni)"),
                         width="stretch")
     txt = [f"Forward da {fw['F'].min():,.0f} a {fw['F'].max():,.0f}; tasso implicito {fw['rate'].min():.2%}–{fw['rate'].max():.2%}; "
            f"residuo massimo della parità put-call {fw['max_abs_resid'].max():.2f} punti (tick = {prod.tick})."]
@@ -492,15 +492,15 @@ def panel_curves():
     c1, c2 = st.columns(2)
     ycols = [c for c in ["tasso opzioni", L("tasso curva esterna")] if c in rt]
     c1.plotly_chart(charts.lines(rt.assign(**{c: rt[c] * 100 for c in ycols}), "T", ycols, ylab="tasso zero (%)",
-                                 xlab="maturità (anni)"), width="stretch")
+                                 xlab="maturity (anni)"), width="stretch")
     if L("spread opzioni − curva esterna (bp)") in rt:
         c2.plotly_chart(charts.bars(rt["T"].round(2).astype(str), rt[L("spread opzioni − curva esterna (bp)")],
-                                    xlab="maturità (anni)", ylab="spread (bp)"), width="stretch")
+                                    xlab="maturity (anni)", ylab="spread (bp)"), width="stretch")
     st.dataframe(rt.style.format(precision=4), width="stretch", hide_index=True)
 
     st.markdown("#### Forward: opzioni vs future sull'indice")
     fc = [c for c in ["F opzioni", L("F future")] if c in ft]
-    st.plotly_chart(charts.lines(ft, "T", fc, ylab="punti indice", xlab="maturità (anni)", dash_cols=(L("F future"),)),
+    st.plotly_chart(charts.lines(ft, "T", fc, ylab="punti indice", xlab="maturity (anni)", dash_cols=(L("F future"),)),
                     width="stretch")
     st.dataframe(ft.style.format(precision=3), width="stretch", hide_index=True)
 
@@ -510,7 +510,7 @@ def panel_curves():
     if "div. yield (DF opzioni)" in dt:
         yc = [c for c in ["div. yield (DF opzioni)", L("div. yield (curva esterna)")] if c in dt]
         c1.plotly_chart(charts.lines(dt.assign(**{c: dt[c] * 100 for c in yc}), "T", yc, ylab="dividend yield (%)",
-                                     xlab="maturità (anni)"), width="stretch")
+                                     xlab="maturity (anni)"), width="stretch")
     if not pdv.empty:
         full = pdv.dropna(subset=["impliciti opzioni"]).set_index("periodo")
         c2.plotly_chart(charts.grouped_bars(full, ["future (lordi)", "impliciti opzioni"], ylab="punti indice"),
@@ -561,7 +561,7 @@ def panel_smile():
 
 
 def panel_surface():
-    st.subheader("Matrice di volatilità (moneyness × maturità)")
+    st.subheader("Matrice di volatilità (moneyness × maturity)")
     definition("""Righe: tenor standard (1M…7Y) e scadenze quotate; colonne: moneyness K/F (o K/S). Interpolazione in
 tempo lineare in varianza totale a moneyness fissa; fuori dall'area quotata si applicano le politiche di estrapolazione.
 Colori delle celle: 🟨 estrapolato sulle ali (strike non quotati), 🟪 estrapolato in tempo (prima della prima o dopo
@@ -793,7 +793,7 @@ def panel_varswap():
     ts = varswap.term_structure(vs)
     be = varswap.by_expiry(vs)
     st.metric(f"Indice sintetico {prod.underlying_code} {days}g", f"{idx['indice']:.2f}")
-    st.plotly_chart(charts.lines(ts, "T", ["vol var swap %", "vol ATM %"], ylab="vol (%)", xlab="maturità (anni)"),
+    st.plotly_chart(charts.lines(ts, "T", ["vol var swap %", "vol ATM %"], ylab="vol (%)", xlab="maturity (anni)"),
                     width="stretch")
     st.dataframe(ts.style.format(precision=2), width="stretch", hide_index=True)
     st.dataframe(be.style.format(precision=2), width="stretch", hide_index=True)

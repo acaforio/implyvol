@@ -6,7 +6,7 @@ SSVI (Gatheral & Jacquier 2014), una sola parametrizzazione per tutta la superfi
   theta(T) = varianza totale ATM, crescente in T (no calendar arbitrage);
   butterfly: sufficiente eta (1 + |rho|) <= 2 con gamma in [0, 1/2].
   Pochi parametri (theta_i, rho, eta, gamma): molto stabile ma rigida (uno skew
-  "globale" per tutte le maturità).
+  "globale" per tutte le maturity).
 
 eSSVI (Hendriks & Martini 2019; calibrazione robusta Corbetta et al. 2019):
   per ogni scadenza (theta_i, rho_i, psi_i) con psi = theta*phi.
