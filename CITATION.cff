@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use ImplyVol in your work, please cite it as below."
+title: "ImplyVol: implied volatility surfaces from Eurex listed options"
+type: software
+authors:
+  - family-names: Caforio
+    given-names: Alessandro
+    website: "https://www.linkedin.com/in/alessandrocaforio/"
+version: 1.0.0
+date-released: 2026-12-06
+license: Apache-2.0
+repository-code: "https://github.com/acaforio/implyvol"
+keywords:
+  - implied volatility
+  - volatility surface
+  - SVI
+  - SSVI
+  - Eurex
+  - options
+  - quantitative finance

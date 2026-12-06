@@ -1,0 +1,31 @@
+[theme]
+base = "dark"
+primaryColor = "#338ced"
+backgroundColor = "#0d1117"
+secondaryBackgroundColor = "#161b22"
+textColor = "#e6e8eb"
+borderColor = "#2a313c"
+dataframeBorderColor = "#2a313c"
+dataframeHeaderBackgroundColor = "#1b2230"
+showWidgetBorder = true
+baseRadius = "0.6rem"
+font = "'Segoe UI', system-ui, -apple-system, sans-serif"
+headingFont = "'Segoe UI', system-ui, -apple-system, sans-serif"
+headingFontWeights = [650, 600, 600, 600, 600, 600]
+metricValueFontSize = "1.55rem"
+metricValueFontWeight = 600
+chartCategoricalColors = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"]
+blueColor = "#338ced"
+greenColor = "#0aac23"
+orangeColor = "#e76624"
+redColor = "#eb6263"
+
+[theme.sidebar]
+backgroundColor = "#11161d"
+secondaryBackgroundColor = "#1a212b"
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false

@@ -1,0 +1,25 @@
+# Dati di terzi (Eurex, STOXX, BCE, BNS): il repository pubblica il codice che li scarica, non i dati
+data/cache/
+data/export/
+
+# Memoria di lavoro locale (note interne, non pubblicabili)
+CLAUDE.md
+.claude/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+*.egg-info/
+.venv/
+venv/
+
+# Streamlit: segreti locali
+.streamlit/secrets.toml
+
+# Sistema ed editor
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

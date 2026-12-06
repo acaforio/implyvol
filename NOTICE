@@ -1,0 +1,24 @@
+ImplyVol
+Copyright 2026 Alessandro Caforio
+https://www.linkedin.com/in/alessandrocaforio/
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+Redistributions and derivative works must retain this NOTICE file, as required by Section 4(d) of the License.
+
+Third-party data
+----------------
+This repository contains source code only. It does not contain or redistribute market data. At run time the code
+downloads publicly available data from:
+  - Eurex Frankfurt AG (option and futures settlement prices, open interest, volumes);
+  - STOXX Ltd. (index closing levels);
+  - European Central Bank (euro area yield curve, €STR);
+  - Swiss National Bank (Confederation bond spot rates, SARON).
+Such data remain the property of their respective owners and are subject to their terms of use. Users are
+responsible for complying with those terms.
+
+Trademarks
+----------
+EURO STOXX®, EURO STOXX 50® and EURO STOXX® Select Dividend 30 are trademarks of STOXX Ltd. DAX® is a trademark of
+Deutsche Börse AG. SMI® and SARON® are trademarks of SIX Group Ltd. Eurex® is a trademark of Deutsche Börse AG.
+ImplyVol is not affiliated with, sponsored or endorsed by any of
+these companies.
