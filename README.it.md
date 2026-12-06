@@ -15,6 +15,10 @@ Sottostanti disponibili (opzioni su indice Eurex, europee, settlement EOD):
 
 Il codice è predisposto per altre valute e per le azioni (vedi *Aggiungere un sottostante*).
 
+![Cruscotto di ImplyVol: superficie di volatilità implicita di OESX al 04/12/2026](docs/img/cruscotto.png)
+*Il cruscotto su OESX (EURO STOXX 50), business date 04/12/2026: indicatori con la variazione sul giorno
+precedente, superficie 3D calibrata con SVI senza arbitraggio e punti di mercato, struttura per scadenza e skew.*
+
 ## Avvio rapido
 ```bash
 git clone https://github.com/acaforio/implyvol.git && cd implyvol
@@ -26,18 +30,47 @@ python -m pytest                            # test
 ```
 
 ## L'app
-- **Cruscotto** (pagina iniziale): indicatori chiave con variazione rispetto alla data precedente, superficie 3D
-  interattiva (vol implicita o Δ vs data precedente, punti di mercato sovrapposti, viste predefinite, asse √T),
-  struttura per scadenza, skew, smile e matrice.
-- **Superficie · Analisi · Mercato · Rischio**: i pannelli di dettaglio, ognuno con definizione, spiegazione
-  dell'output e **📚 Bibliografia e link**.
-- **Mercato → Sentiment e flussi OI**: put/call ratio (contratti, valore, delta), quota di put OTM, put/call wall,
-  delta netto dell'OI, skew e inclinazione grezzi con percentile storico; flussi tra due date classificati con la vol
-  implicita della serie (Bollen–Whaley), riconoscimento dei sintetici call+put, registro dei blocchi
-  (`volsurf/analytics/sentiment.py`).
-- **Bibliografia**: tutte le fonti per misura (DOI verificati su doi.org/Crossref; `volsurf/references.py`,
-  `references.verify()` ricontrolla i link).
-- Tema scuro in `.streamlit/config.toml`; i grafici del notebook usano `charts.set_theme("light")`.
+Sei sezioni, scelte dalla barra di navigazione in alto. Ogni pannello ha una **definizione** (cosa misura, formula,
+ipotesi), una **spiegazione dei numeri del giorno** e la **bibliografia** con i link.
+
+| sezione | analisi disponibili |
+|---|---|
+| **Cruscotto** | sette indicatori (spot, vol ATM 1M / 1Y / 5Y, skew 1Y 90–110, forward e dividend yield 1Y) con la variazione rispetto alla data precedente; superficie 3D interattiva (vol implicita o Δ sulla data precedente, punti di mercato, viste predefinite, asse √T); struttura per scadenza a 90 / 100 / 110%; skew per tenor; smile; matrice |
+| **Superficie** | *Dati e forward*: catena delle opzioni, forward e fattori di sconto dalla parità put-call, confronto con i future · *Curve*: tassi, forward, dividend yield e valore attuale dei dividendi impliciti, confronto con future sui dividendi e curva ufficiale della valuta, repo implicito, dividendi per periodo · *Smile* per scadenza con i punti di mercato · *Matrice / superficie 3D*: griglia standard o matrice di mercato 1M–10Y × 80–120%, celle quotate, interpolate o estrapolate · *Interroga*: vol, prezzi Black-76 e greche per strike (in punti o in % di moneyness) e per data o tenor · *Consistenza*: butterfly, calendar, vertical spread e ali di Lee, sul modello e sui prezzi grezzi · *Confronto metodi*: errore e arbitraggi di tutti i modelli · *Export e report*: ZIP per i pricer, report HTML e Markdown |
+| **Analisi** | *Densità e probabilità* risk-neutral (Breeden–Litzenberger) · *Var swap / indice vol* (replica model-free Carr–Madan, metodologia CBOE) · *Vol locale / forward* (Dupire) · *Realizzata vs implicita*: cono di volatilità, premio per il rischio di volatilità, beta spot-vol |
+| **Mercato** | *Qualità dati*: completezza, prezzi stantii, vincoli di prezzo, outlier di parità · *OI e volumi* per strike e scadenza, put/call ratio, max pain · *Sentiment e flussi OI*: put/call ratio su OI, valore, delta e volume, quota di put OTM, put/call wall, semaforo con percentili storici, flussi tra date classificati con la vol implicita della serie (Bollen–Whaley), sintetici call+put, registro dei blocchi · *Variazioni tra date*: Δ della superficie, sticky strike e sticky moneyness, serie storiche, PCA, download dello storico |
+| **Rischio** | *Esposizioni* gamma e vega dei dealer (due convenzioni) · *Stress*: shock paralleli, di skew e di term structure, con l'impatto sui prezzi |
+| **Bibliografia** | tutte le fonti per misura, con DOI verificati su doi.org e Crossref (`references.verify()` ricontrolla i link) |
+
+Nella barra laterale: sottostante e data, metodo di costruzione, trattamento delle ali e del lato lungo, moneyness
+K/F (forward) o K/S (spot), sconto (implicito dalla parità, curva ufficiale o tasso overnight), filtri sui punti, spot
+forzato e import CSV. Tema scuro in `.streamlit/config.toml`.
+
+## Notebook
+Un notebook per prodotto: `notebooks/NN_<CODE>_vol_surface.ipynb` (01 OEDV, 02 OESX, 03 OSMI, 04 ODAX), generati da
+`notebooks/build_notebook.py` e da aprire in VS Code o Jupyter. Nel repository sono **senza output**: alla prima
+esecuzione scaricano i dati dell'ultima data disponibile. Ripercorrono la costruzione della superficie passo per
+passo, con definizione, commento dei numeri e bibliografia in ogni sezione:
+
+1. Dati: catena delle opzioni e spot
+2. Forward, fattori di sconto e dividendi impliciti; curve implicite e confronto con future e curva ufficiale
+3. Volatilità implicite grezze
+4. Qualità dei dati
+5. Metodi di costruzione dello smile, dal più semplice al più strutturato, con il confronto
+6. Matrice di volatilità e confini non quotati (estrapolazione)
+7. Consistenza finanziaria (assenza di arbitraggio) e lettura della superficie
+8. Interrogazione per strike e scadenza
+9. Analisi: densità risk-neutral, variance swap e indice di volatilità, vol locale e forward, realizzata vs implicita
+10. Mercato e rischio: open interest e volumi, esposizioni gamma/vega, stress, sentiment e flussi OI
+11. Variazioni tra date
+12. Export per i pricer (ZIP in `data/export/`)
+13. Bibliografia completa
+
+```bash
+python notebooks/build_notebook.py all      # rigenera i quattro notebook (oppure: ... OESX)
+python -m nbconvert --to notebook --execute --inplace notebooks/02_OESX_vol_surface.ipynb
+```
+I notebook usano il tema chiaro dei grafici (`charts.set_theme("light")`).
 
 ## Uso da Python
 ```python

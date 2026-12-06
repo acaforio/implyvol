@@ -468,3 +468,10 @@ def test_product_specific_labels_and_references():
     k = references.keys("curve", "OSMI")
     assert "snb_spot" in k and "eurex_fsmd" in k and "ecb_yc" not in k and not any(x.startswith("@") for x in k)
     assert references.keys("dati") == ["eurex_oedv", "stoxx_sd3e", "black76", "jaeckel"]   # default OEDV
+
+
+def test_load_market_rejects_client_of_other_product(tmp_path):
+    from volsurf import pipeline
+    from volsurf.data.eurex import EurexClient
+    with pytest.raises(ValueError, match="OEDV"):
+        pipeline.load_market("OESX", BD, client=EurexClient("OEDV", cache_dir=tmp_path, offline=True))

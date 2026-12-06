@@ -72,6 +72,8 @@ def load_market(code: str = "OEDV", busdate: date | None = None, client: EurexCl
     'estr' = 'overnight'. Se la curva esterna non è disponibile si usa 'pcp'."""
     prod = get_product(code)
     client = client or EurexClient(prod)
+    if client.product.code != prod.code:   # il client è legato a un prodotto: catena e spot devono coincidere
+        raise ValueError(f"EurexClient per {client.product.code}, richiesto {prod.code}: usare EurexClient('{prod.code}')")
     snap = client.snapshot(busdate)
     chain = prepare_prices(snap)
     store = SpotStore.for_product(prod, client)

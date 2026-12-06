@@ -19,6 +19,10 @@ Available underlyings (European-style Eurex index options, EOD settlement prices
 
 The code is designed to be extended to other currencies and to single stocks (see *Adding an underlying*).
 
+![ImplyVol dashboard: OESX implied volatility surface on 4 December 2026](docs/img/cruscotto.png)
+*The dashboard on OESX (EURO STOXX 50), business date 4 December 2026: key indicators with the change from the
+previous day, 3D surface calibrated with arbitrage-free SVI and market points, term structure and skew.*
+
 ## What it does
 - **Forwards and discount factors** implied by put-call parity (weighted regression of C − P on the strike), compared
   with index futures, dividend futures and the official yield curve of the currency.
@@ -46,13 +50,56 @@ The code is designed to be extended to other currencies and to single stocks (se
 git clone https://github.com/acaforio/implyvol.git && cd implyvol
 pip install -r requirements.txt
 python -m streamlit run app/streamlit_app.py   # interactive app (on Windows you can also double-click avvia_app.bat)
-python notebooks/build_notebook.py all         # one notebook per product: notebooks/NN_<CODE>_vol_surface.ipynb
+# notebooks: notebooks/NN_<CODE>_vol_surface.ipynb, one per product (see Notebooks below)
 python -m pytest                               # tests (synthetic data, no network)
 ```
 
 On first start `data/cache/` is empty: the app downloads the latest business date and, from the panel
 *Mercato → Variazioni tra date*, the history available on Eurex (about two months). Dates already downloaded are
 never requested again, so the local history grows over time.
+
+## The app
+Six sections, selected from the navigation bar at the top. Every panel comes with a **definition** (what it
+measures, formula, assumptions), an **explanation of today's numbers** and a **bibliography** with links.
+The interface is in Italian: the section names are given here with their translation.
+
+| section | available analyses |
+|---|---|
+| **Cruscotto** (dashboard) | seven indicators (spot, ATM vol 1M / 1Y / 5Y, 1Y 90–110 skew, 1Y forward and dividend yield) with the change from the previous date; interactive 3D surface (implied vol or change from the previous date, market points, preset views, √T axis); term structure at 90 / 100 / 110%; skew by tenor; smile; matrix |
+| **Superficie** (surface) | *data and forwards*: option chain, forwards and discount factors from put-call parity, comparison with futures · *curves*: implied rates, forwards, dividend yield and present value of dividends, compared with dividend futures and the official yield curve, implied repo, dividends by period · *smile* by expiry with market points · *matrix / 3D surface*: standard grid or 1M–10Y × 80–120% market matrix, cells flagged as quoted, interpolated or extrapolated · *query*: vol, Black-76 prices and Greeks by strike (points or % moneyness) and by date or tenor · *consistency*: butterfly, calendar, vertical spreads and Lee's wings, on the model and on raw prices · *method comparison*: error and arbitrage of every model · *export and report*: ZIP for pricers, HTML and Markdown reports |
+| **Analisi** (analytics) | risk-neutral *density and probabilities* (Breeden–Litzenberger) · *variance swaps / volatility index* (Carr–Madan model-free replication, CBOE methodology) · *local / forward vol* (Dupire) · *realized vs implied*: volatility cone, volatility risk premium, spot-vol beta |
+| **Mercato** (market) | *data quality*: completeness, stale prices, price constraints, parity outliers · *open interest and volumes* by strike and expiry, put/call ratios, max pain · *sentiment and OI flows*: put/call ratios on OI, value, delta and volume, OTM put share, put/call walls, traffic light with historical percentiles, flows between dates classified with the series' implied vol (Bollen–Whaley), call+put synthetics, block log · *changes across dates*: surface changes, sticky strike and sticky moneyness, time series, PCA, history download |
+| **Rischio** (risk) | dealer gamma and vega *exposures* (two conventions) · *stress*: parallel, skew and term-structure shocks with the impact on prices |
+| **Bibliografia** | all sources by measure, with DOIs verified on doi.org and Crossref (`references.verify()` re-checks the links) |
+
+Sidebar: underlying and date, construction method, wing and long-end treatment, moneyness K/F (forward) or K/S
+(spot), discounting (implied from parity, official curve or overnight rate), point filters, spot override and CSV
+import.
+
+## Notebooks
+One notebook per product: `notebooks/NN_<CODE>_vol_surface.ipynb` (01 OEDV, 02 OESX, 03 OSMI, 04 ODAX), generated
+by `notebooks/build_notebook.py`, to be opened in VS Code or Jupyter. They are stored **without outputs**: on the
+first run they download the latest available date. They walk through the construction of the surface step by step,
+with a definition, a comment on the numbers and a bibliography in every section:
+
+1. Data: option chain and spot
+2. Forwards, discount factors and implied dividends; implied curves compared with futures and the official curve
+3. Raw implied volatilities
+4. Data quality
+5. Smile construction methods, from the simplest to the most structured, and their comparison
+6. Volatility matrix and unquoted boundaries (extrapolation)
+7. Financial consistency (no arbitrage) and reading of the surface
+8. Query by strike and expiry
+9. Analytics: risk-neutral density, variance swaps and volatility index, local and forward vol, realized vs implied
+10. Market and risk: open interest and volumes, gamma/vega exposures, stress, sentiment and OI flows
+11. Changes across dates
+12. Export for pricers (ZIP in `data/export/`)
+13. Full bibliography
+
+```bash
+python notebooks/build_notebook.py all      # regenerate the four notebooks (or: ... OESX)
+python -m nbconvert --to notebook --execute --inplace notebooks/02_OESX_vol_surface.ipynb
+```
 
 ## Python usage
 ```python
