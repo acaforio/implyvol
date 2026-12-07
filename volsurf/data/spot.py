@@ -6,6 +6,8 @@ Fonti (campo `Product.spot_source`):
   (lo storico completo h_<code>.txt non è accessibile senza licenza). Copre gli indici STOXX e DAX.
 - "eurex": prezzo di chiusura del sottostante pubblicato da Eurex nell'header dell'API statistiche
   (`underlyingClosingPrice`), letto dalle date in cache: utile per indici non STOXX (es. SMI) e per le azioni.
+- "exchange": chiusura del sottostante importata insieme alla catena (prodotti con dati da file, es. Euronext:
+  colonna `underlying_close` o argomento di FileClient.import_chain); funziona come "eurex".
 - "csv": solo import manuale.
 Con le fonti "stoxx" e "csv" le chiusure Eurex in cache riempiono le date mancanti.
 Ogni aggiornamento viene unito a un CSV locale, quindi lo storico cresce nel tempo.
@@ -81,7 +83,7 @@ class SpotStore:
 
     def refresh(self) -> pd.Series:
         """Aggiorna la serie dalla fonte del prodotto e la unisce alla cache locale."""
-        if self.source == "eurex":
+        if self.source in ("eurex", "exchange"):
             s = self._merge_eurex(primary=True)
             return s if s is not None else self.load()
         if self.source == "stoxx" and not self.offline:

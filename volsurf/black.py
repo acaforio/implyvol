@@ -114,7 +114,8 @@ def implied_vol(prices, F, K, T, DF=1.0, cp="C", lo=1e-4, hi=5.0, tol=1e-10, max
         conv = np.abs(diff) < tol * np.maximum(1.0, p)
         if conv.all():
             break
-        step = np.where(v > 1e-12, diff / v, 0.0)
+        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):  # i rami v≈0 sono scartati
+            step = np.where(v > 1e-12, diff / v, 0.0)
         s_new = s - np.clip(step, -0.5, 0.5)
         s = np.where(conv, s, np.clip(s_new, lo, hi))
     good = conv & (s > lo * 1.01) & (s < hi * 0.99)

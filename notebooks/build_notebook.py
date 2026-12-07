@@ -18,13 +18,16 @@ from volsurf import references as refs  # noqa: E402
 from volsurf.data.rates import SOURCES as RATE_SOURCES  # noqa: E402
 from volsurf.products import PRODUCTS, get_product  # noqa: E402
 
-SPOT_LABEL = {"stoxx": "file STOXX", "eurex": "chiusura del sottostante pubblicata da Eurex", "csv": "import CSV"}
+SPOT_LABEL = {"stoxx": "file STOXX", "eurex": "chiusura del sottostante pubblicata da Eurex", "csv": "import CSV",
+              "exchange": "chiusura del sottostante importata con i settlement"}
 SECTION_REFS = {"## 1. Dati": "dati", "## 2. Forward": "forward", "### 2.1 Curve": "curve",
                 "## 3. Volatilità implicite": "dati", "## 4. Qualità": "qualita", "## 5. Metodi": "smile",
                 "## 6. Matrice": "superficie", "## 7. Consistenza": "arbitraggio", "## 8. Interrogazione": "interroga",
                 "### 9.1": "densita", "### 9.2": "varswap", "### 9.3": "localvol", "### 9.4": "realizzata",
                 "### 10.1": "oi", "### 10.2": "esposizioni", "### 10.3": "stress", "### 10.4": "sentiment",
-                "## 11. Variazioni": "variazioni"}
+                "## 11. Variazioni": "variazioni", "### 13.1": "inv_regime", "### 13.2": "inv_movimento",
+                "### 13.3": "inv_asimmetria", "### 13.4": "inv_tempo", "### 13.5": "inv_prezzo",
+                "### 13.6": "inv_applicazioni", "## 14. Strategy builder": "strategie"}
 
 
 def notebook_path(code: str) -> Path:
@@ -37,8 +40,9 @@ def build(code: str) -> Path:
     ccy = prod.currency
     rs = RATE_SOURCES.get(ccy)
     curve_txt = f"{rs.curve_label} e {rs.overnight_label}" if rs else f"nessuna curva esterna registrata per {ccy}"
-    fut_txt = f"future sull'indice {prod.index_futures_code} (Eurex)" if prod.index_futures_code else "–"
-    div_txt = (f"future sui dividendi {prod.div_futures_code} (Eurex, lordi)" if prod.div_futures_code else
+    EX = prod.source_label
+    fut_txt = f"future sull'indice {prod.index_futures_code} ({EX})" if prod.index_futures_code else "–"
+    div_txt = (f"future sui dividendi {prod.div_futures_code} ({EX}, lordi)" if prod.div_futures_code else
                "– (indice total return: dividendi reinvestiti)" if prod.is_total_return else "–")
     spot_txt = SPOT_LABEL.get(prod.spot_source, prod.spot_source)
     C = []
@@ -52,7 +56,7 @@ def build(code: str) -> Path:
     md(f"# {APP_NAME} · Superficie di volatilità implicita – {prod.name} ({code})\n\n"
        f"_{credits_markdown()}_\n\n"
        f"Notebook passo-passo che usa `volsurf`, il package Python di {APP_NAME} (lo stesso dell'app Streamlit):\n\n"
-       f"1. **Dati** ufficiali Eurex (prezzi di settlement giornalieri) e livello del sottostante ({spot_txt})\n"
+       f"1. **Dati** ufficiali {EX} (prezzi di settlement giornalieri) e livello del sottostante ({spot_txt})\n"
        "2. **Forward, DF e dividendi impliciti** dalla parità put-call; **curve** di tassi, forward e dividend yield\n"
        f"   confrontate con {curve_txt}, future sull'indice e future sui dividendi (se esistono)\n"
        """3. **Volatilità implicite grezze** (Black-76) e filtri
@@ -65,7 +69,9 @@ def build(code: str) -> Path:
 10. **Mercato e rischio**: open interest, esposizioni, stress, sentiment e flussi dall'open interest
 11. **Variazioni tra date** e PCA
 12. **Export** per i pricer
-13. **Bibliografia** (anche alla fine di ogni sezione, con link DOI/arXiv/SSRN e fonti ufficiali)
+13. **Investimento**: regime, movimento atteso, asimmetria, eventi, VRP e coperture, applicazioni
+14. **Strategy builder**: gambe ai settlement, costo eseguibile stimato, payoff, probabilità di profitto, scenari
+15. **Bibliografia** (anche alla fine di ogni sezione, con link DOI/arXiv/SSRN e fonti ufficiali)
 
 """
        f"Convenzioni: k = ln(K/F(T)) log-moneyness forward, w = σ²T varianza totale, T in ACT/365F, prezzi in punti indice\n"
@@ -83,14 +89,13 @@ pd.set_option("display.width", 200); pd.set_option("display.max_columns", 30)
 
 from volsurf import pipeline, black, diagnostics as dg, history as hist, export
 from volsurf.products import get_product
-from volsurf.data.eurex import EurexClient
+from volsurf.data.clients import client_for
 from volsurf.data import quality as dq
 from volsurf.models import METHODS
 from volsurf.surface import SurfaceSettings, VolSurface
 from volsurf.arbitrage import check_surface
 from volsurf.analytics import density, varswap, localvol, realized, positioning, exposures, stress
-import sys; sys.path.insert(0, str(Path("..", "app").resolve())); sys.path.insert(0, str(Path("app").resolve()))
-import charts
+from volsurf import plots as charts
 charts.set_theme("light")   # grafici su sfondo bianco (l'app usa il tema scuro)
 
 CODE = "{code}"             # prodotto del registro volsurf/products.py
@@ -100,7 +105,27 @@ CCY, MULT = prod.currency, prod.multiplier
 def show(c): display(Markdown(c.to_markdown()))
 ''')
 
-    md(f"""
+    if prod.is_file_feed:
+        md(f"""
+## 1. Dati
+
+Fonte: **settlement {EX} importati da file**. Per {code} non esiste un'API pubblica delle statistiche come quella
+di Eurex, e le pagine prezzi del sito {EX} non vanno interrogate da programmi (robots.txt e condizioni d'uso): si
+importano i settlement di fine giornata da una fonte che si ha il diritto di usare (file EOD con licenza, provider,
+broker). Formato: scadenza, tipo C/P, strike, settlement e, facoltativi, data di business, open interest, volume e
+chiusura del sottostante (dettagli in `volsurf/data/filefeed.py`). Ogni data importata è salvata in
+`data/cache/{code}/<data>/` (esclusa dal repository) e da lì il notebook funziona come per i prodotti Eurex.
+
+```python
+client.import_chain("settlement_{code}.csv")                                  # una o più date nel file
+client.import_chain("catena.xlsx", busdate="2026-12-04", underlying_close=...)
+client.import_futures("future.csv", kind="index", busdate="2026-12-04")      # facoltativo: {prod.index_futures_code}
+```
+
+Spot: {spot_txt}.
+""")
+    else:
+        md(f"""
 ## 1. Dati
 
 Fonte: API pubblica delle statistiche Eurex (`/api/v1/overallstatistics/{prod.stats_product_id}`), la stessa della scheda
@@ -110,8 +135,11 @@ settimanali/fine mese si attivano in `Product.contract_types`). Le risposte sono
 (`data/cache/{code}/<data>/`). Spot: {spot_txt}.
 """)
     code_("""
-client = EurexClient(CODE)
+client = client_for(CODE)   # EurexClient (API) o FileClient (dati importati), secondo prod.feed
 dates = client.trading_dates()
+if not dates:
+    raise RuntimeError(f"Nessuna data per {CODE}: importare i settlement con client.import_chain(<file>) "
+                       "(vedi la cella sopra) e rieseguire.")
 BUSDATE = dates[0]
 print("Date disponibili:", len(dates), "– ultima:", BUSDATE)
 md_ = pipeline.load_market(CODE, BUSDATE, client=client)
@@ -149,7 +177,7 @@ Oltre ai valori per scadenza, la libreria produce le **curve** su tenor standard
 | Tasso zero | r = −ln DF / T (DF dalla parità) | {curve_txt} ({ccy}) |
 | Forward | F dalla parità | {fut_txt} |
 | Dividendi | PV = S − DF·F, q = r − ln(F/S)/T | {div_txt} |
-| Spot | – | {spot_txt}; chiusura del sottostante pubblicata da Eurex |
+| Spot | – | {spot_txt} |
 
 Il forward delle opzioni e quello dei future devono coincidere. I dividendi impliciti sono invece **minori** di quelli
 dei future, perché incorporano la ritenuta fiscale e il costo di repo. La scelta della curva di sconto per le vol
@@ -180,7 +208,7 @@ cons = {lab: curves.parity_consistency(pipeline.load_market(CODE, BUSDATE, clien
                                                             refresh_spot=False).points, prod.tick)
         for d, lab in pipeline.discount_options(CCY).items()}
 display(pd.DataFrame(cons).T)
-spot_label = {"stoxx": "STOXX", "eurex": "Eurex", "csv": "CSV"}[prod.spot_source]
+spot_label = {"stoxx": "STOXX", "eurex": "Eurex", "csv": "CSV"}.get(prod.spot_source, "chiusura importata")
 display(Markdown(curves.explain(rt, ft, pdv, rp, md_.spot, ext, "implicito (parità put-call)", cons, spot_label)))
 """)
 
@@ -207,7 +235,7 @@ fig.show()
 display(Markdown(dq.DEFINITION))
 display(md_.quality.by_expiry)
 display(md_.quality.issues)
-display(Markdown("**Spiegazione dell'output**\\n\\n" + dq.explain(md_.quality)))
+display(Markdown("**Spiegazione dell'output**\\n\\n" + dq.explain(md_.quality, prod.source_label)))
 """)
 
     md("""
@@ -345,16 +373,19 @@ display(Markdown(positioning.DEFINITION))
 be = positioning.by_expiry(chain); mp = positioning.max_pain(chain)
 be["nozionale OI (mln)"] = be["OI totale"] * MULT * md_.spot / 1e6
 display(be.rename(columns=lambda c: c.replace("(mln)", f"(mln {CCY})"))); display(mp)
-display(Markdown(positioning.explain(chain, be, mp, md_.spot, None, MULT, CCY)))
+display(Markdown(positioning.explain(chain, be, mp, md_.spot, None, MULT, CCY, prod.source_label)))
 """)
     md("### 10.2 Esposizioni gamma/vega")
     code_("""
 display(Markdown(exposures.DEFINITION))
 ex = exposures.compute(chain, vs, BUSDATE, md_.spot, MULT)
 conv = "dealer long call / short put"
-ag = exposures.aggregate(ex, conv); pr = exposures.profile(ex, vs, md_.spot, conv, MULT)
-display((ag["by_expiry"]/1e6).round(2))
-display(Markdown(exposures.explain(ag, pr, conv, md_.spot, CCY)))
+if ex.empty:
+    display(Markdown(exposures.NO_OPEN_INTEREST))
+else:
+    ag = exposures.aggregate(ex, conv); pr = exposures.profile(ex, vs, md_.spot, conv, MULT)
+    display((ag["by_expiry"]/1e6).round(2))
+    display(Markdown(exposures.explain(ag, pr, conv, md_.spot, CCY)))
 """)
     md("### 10.3 Scenari di stress")
     code_("""
@@ -370,8 +401,11 @@ for name in ["Correzione (−10%, vol +5)", "Crollo (−20%, vol +10, skew +3)"]
 Indicatori calcolati su tutta la storia in cache: put/call ratio (contratti, valore, delta), quota di put OTM,
 baricentro degli strike, put/call wall, delta netto dell'OI, skew e inclinazione grezzi; flussi tra due date
 classificati con la vol implicita della serie e registro dei blocchi (con riconoscimento dei sintetici).
-Servono almeno 3 date in cache (`client.history()` scarica i circa 2 mesi disponibili su Eurex).
-""")
+""" + ("Servono almeno 3 date importate (`client.import_chain`): per questo prodotto lo storico è quello importato "
+       "da file." if prod.is_file_feed else
+       """Servono almeno 3 date in cache: `client.history()` scarica le ultime 5 sedute (default, `days=` per cambiarle,
+minimo 3), `client.history(days="all")` tutte le date esposte da Eurex (circa 2 mesi). Da riga di comando:
+`python -m volsurf.data.eurex <CODICE> --days 5`."""))
     code_("""
 from volsurf.analytics import sentiment
 from volsurf.data.spot import SpotStore
@@ -388,7 +422,7 @@ if len(ds_) >= 3:
     display(sentiment.block_log(en_s, spots_, multiplier=MULT).tail(10).round(2))
     display(Markdown(sentiment.explain(ts_s, mon_s, fs_s, fl_s, w_, MULT, CCY)))
 else:
-    print(f"Solo {len(ds_)} date in cache: eseguire client.history() per scaricare lo storico disponibile.")
+    print(f"Solo {len(ds_)} date in cache: scaricarne altre con client.history() (API Eurex) o importarle con client.import_chain (dati da file).")
 """)
 
     md("""
@@ -433,6 +467,119 @@ out.mkdir(parents=True, exist_ok=True)
 f = out / f"{CODE}_{BUSDATE}_svi_af.zip"; f.write_bytes(z); print(f.resolve(), len(z), "byte")
 """)
 
+    md("""
+## 13. Investimento: cosa si aspetta il mercato, con quale asimmetria, quando e a quale prezzo
+
+Lo stesso percorso della sezione *Investimento* dell'app, per chi deve prendere decisioni (asset allocation, view
+direzionale, copertura). Tutte le misure sono **risk-neutral**: includono il premio per il rischio. Guida alla
+lettura completa nella cella seguente.
+""")
+    code_("""
+from volsurf.analytics import investment as inv
+display(Markdown(inv.GUIDE))
+note_, _ = inv.data_note(chain, len(client.cached_dates()), prod.source_label); display(Markdown(f"**Qualità della lettura** · {note_}"))
+mv_ = inv.expected_moves(vs); rr_ = inv.rr_bf_table(vs); fv_ = inv.forward_variance(vs)
+""")
+    md("### 13.1 Sintesi: il regime di oggi")
+    code_("""
+display(Markdown(inv.DEF_REGIME))
+reg_ = pd.DataFrame()
+if len(ds_) >= 3:
+    hist_ = inv.history_table(ts_s, en_s, ser_)
+    reg_ = inv.regime(hist_); display(reg_.round(2))
+lab_ = inv.regime_label(reg_, fv_) if not reg_.empty else "n.d."
+r3 = rr_.set_index("tenor").loc["3M"]; m_ = mv_.set_index("tenor")
+display(Markdown(inv.explain_regime(reg_, lab_, {"atm1m": m_.loc["1M", "vol ATM %"], "atm1y": m_.loc["1Y", "vol ATM %"],
+                                                  "rr3m": r3["RR 25Δ (pti)"], "bf3m": r3["BF 25Δ (pti)"]})))
+""")
+    md("### 13.2 Quanto si aspetta il mercato: movimento atteso e coni")
+    code_("""
+display(Markdown(inv.DEF_MOVE))
+charts.price_cone(mv_, md_.spot).show()
+cc_ = inv.cone_comparison(realized.cone(realized.realized(md_.spot_series)), vs)
+if not cc_.empty:
+    charts.vol_cone(cc_).show()
+display(mv_.round(2))
+display(Markdown(inv.explain_move(mv_, cc_, md_.spot, CCY)))
+""")
+    md("### 13.3 Con quale asimmetria: densità contro lognormale, probabilità, risk reversal 25Δ")
+    code_("""
+display(Markdown(inv.DEF_ASYM))
+Ta = 1.0; Fa = float(vs.curve.forward(Ta))
+d_ = inv.density_vs_lognormal(vs, Ta); tl_ = inv.tail_table(d_)
+charts.density_lognormal(d_, Fa, md_.spot).show()
+display(tl_.round(2))
+display(inv.probabilities(vs, Ta, [md_.spot * x for x in (0.8, 0.9, 1.0, 1.1, 1.2)], md_.spot).round(2))
+display(rr_.round(2))
+display(Markdown(inv.explain_asymmetry(tl_, rr_, density.moments(d_, Fa), "1Y")))
+""")
+    md("### 13.4 Quando: term structure e varianza forward tra scadenze")
+    code_("""
+display(Markdown(inv.DEF_TIMING))
+charts.forward_vol_bars(fv_).show()
+display(Markdown(inv.explain_timing(inv.term_shape(mv_), fv_)))
+""")
+    md("### 13.5 A quale prezzo: VRP e costo delle coperture")
+    code_("""
+display(Markdown(inv.DEF_PRICE))
+cn_ = realized.cone(realized.realized(md_.spot_series)); cn_ = cn_[cn_["n oss."] >= 10] if not cn_.empty else cn_
+vr_ = realized.vrp(cn_, {t: (float(vs.vol_k(0, hist.tenor_to_years(t))),
+                             np.sqrt(varswap.var_strike_surface(vs, hist.tenor_to_years(t)))) for t in ["1M", "3M", "6M", "1Y"]})
+hc_ = inv.hedge_costs(vs, md_.spot)          # put 95%, put spread 95/80%, collar 95/105% dello spot
+display(vr_.round(2)); display(hc_.round(2))
+display(Markdown(inv.explain_price(vr_, hc_, 0.95, 0.80, 1.05)))
+""")
+    md("### 13.6 Applicazioni: asset allocation e view direzionale")
+    code_("""
+display(Markdown(inv.DEF_APPLICATIONS))
+if not reg_.empty:
+    display(Markdown(inv.explain_allocation(lab_, reg_, fv_)))
+# view di esempio: probabilità del 35% che l'indice chiuda tra 1 anno sopra il 110% dello spot; movimento medio atteso 10%
+vc_ = inv.view_check(vs, 1.0, 1.10 * md_.spot, 0.35); vv_ = inv.vol_view(vs, 1.0, 10.0)
+display(pd.Series(vc_).to_frame("valore")); display(Markdown(inv.explain_view(vc_, vv_)))
+""")
+
+    md("""
+## 14. Strategy builder
+
+Una strategia di opzioni quotate prezzata ai **settlement** (serie quotate) o sulla superficie (strike non quotati),
+con le **condizioni del contratto**, un **costo eseguibile stimato** (mezzo spread e tariffario del broker: per lotto,
+minimo per ordine, chiusura, esercizio), il **controvalore** del sottostante, la **copertura delta** con il future
+sull'indice, il profilo di P&L a scadenza e a 30 giorni, la probabilità di profitto risk-neutral e una griglia di
+scenari indice × vol. Le gambe si possono anche scrivere a mano con `sg.Leg(tipo, strike, scadenza, lotti)`.
+""")
+    code_("""
+from volsurf import strategy as sg
+display(pd.DataFrame(prod.terms(md_.spot), columns=["voce", "condizione"]))     # condizioni del contratto
+e_ = vs.expiries[int(np.argmin(np.abs(vs.Ts - 0.5)))]          # scadenza quotata più vicina a 6 mesi
+legs_ = sg.template("Put spread", vs, e_, 0.05, qty=10, chain=chain)   # 10 lotti: put ATM comprate, put 95% vendute
+# tariffario di esempio da adattare al proprio broker (valuta del prodotto, per lotto)
+fees_ = sg.Fees(option=1.5, future=2.0, min_order=5.0, exercise=0.5, close_at_horizon=True)
+pr_ = sg.price_legs(vs, legs_, chain, prod.tick, half_spread_ticks=1, half_spread_vol=0.1, multiplier=MULT,
+                    fees=fees_)
+s_ = sg.summary(vs, pr_)
+display(Markdown(sg.simple_explanation("Put spread", vs, pr_, s_, CCY)))   # in parole semplici, con i numeri di oggi
+display(Markdown("#### Definizione tecnica"))
+display(Markdown(sg.DEFINITION))
+h_ = sg.delta_hedge(vs, pr_, prod.futures_multiplier, prod.index_futures_code, max_months=prod.futures_max_months)
+display(pr_[["descrizione", "fonte", "vol %", "settlement", "modello", "mezzo spread", "prezzo eseguibile",
+             "commissioni (cash)", "controvalore (cash)", "esposizione delta (cash)", "delta", "vega"]].round(3))
+display(pd.Series(s_, dtype=object).to_frame("valore"))
+display(pd.Series({k: v for k, v in h_.items() if k != "leg"}, dtype=object).to_frame("copertura delta"))
+charts.payoff(sg.profiles(vs, pr_, 30 / 365), md_.spot, s_["breakeven"], CCY, "tra 30 giorni").show()
+display(sg.scenario_grid(vs, pr_).round(0))
+display(Markdown(sg.explain(s_, pr_, CCY, prod.source_label, hedge=h_)))
+""")
+    md("""
+La stessa spiegazione semplice esiste per ognuno dei modelli (`sg.TEMPLATES`). Esempio: **capitale protetto**
+(zero coupon più call spread, 10 lotti).
+""")
+    code_("""
+pr_cp = sg.price_legs(vs, sg.template("Capitale protetto", vs, e_, 0.05, qty=10, chain=chain), chain, prod.tick,
+                      half_spread_ticks=1, half_spread_vol=0.1, multiplier=MULT, fees=fees_)
+display(Markdown(sg.simple_explanation("Capitale protetto", vs, pr_cp, sg.summary(vs, pr_cp), CCY)))
+""")
+
     # ---------------------------------------------------------------- bibliografia per sezione e finale
     out = []
     for cell in C:
@@ -444,7 +591,7 @@ f = out / f"{CODE}_{BUSDATE}_svi_af.zip"; f.write_bytes(z); print(f.resolve(), l
                     out.append(nbf.v4.new_markdown_cell(
                         f"<details><summary>📚 Bibliografia e link – {refs.TITLES[key]}</summary>" + NL2
                         + refs.markdown(key, code) + NL2 + "</details>"))
-    out.append(nbf.v4.new_markdown_cell("## 13. Bibliografia completa" + chr(10) * 2 + refs.full_markdown(code)))
+    out.append(nbf.v4.new_markdown_cell("## 15. Bibliografia completa" + chr(10) * 2 + refs.full_markdown(code)))
     nb = nbf.v4.new_notebook()
     nb["cells"] = out
     nb["metadata"]["kernelspec"] = {"name": "python3", "display_name": "Python 3", "language": "python"}

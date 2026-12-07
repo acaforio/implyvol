@@ -8,7 +8,9 @@ import numpy as np
 import pandas as pd
 
 from .arbitrage import ArbitrageReport, check_surface
+from .data.clients import client_for
 from .data.eurex import EurexClient, Snapshot
+from .data.filefeed import FileClient
 from .data.quality import QualityReport, check_import, save_report
 from .data.rates import SOURCES as RATE_SOURCES
 from .data.rates import load_rates
@@ -63,7 +65,7 @@ def prepare_prices(snap: Snapshot) -> pd.DataFrame:
     return snap.chain
 
 
-def load_market(code: str = "OEDV", busdate: date | None = None, client: EurexClient | None = None,
+def load_market(code: str = "OEDV", busdate: date | None = None, client: EurexClient | FileClient | None = None,
                 filters: QuoteFilters | None = None, history: dict | None = None,
                 spot_override: float | None = None, refresh_spot: bool = True,
                 discount: str = "pcp") -> MarketData:
@@ -71,9 +73,10 @@ def load_market(code: str = "OEDV", busdate: date | None = None, client: EurexCl
     Confederazione per CHF), 'overnight' (tasso overnight piatto: €STR, SARON). Alias: 'ecb' = 'curve',
     'estr' = 'overnight'. Se la curva esterna non è disponibile si usa 'pcp'."""
     prod = get_product(code)
-    client = client or EurexClient(prod)
+    client = client or client_for(prod)
     if client.product.code != prod.code:   # il client è legato a un prodotto: catena e spot devono coincidere
-        raise ValueError(f"EurexClient per {client.product.code}, richiesto {prod.code}: usare EurexClient('{prod.code}')")
+        raise ValueError(f"{type(client).__name__} per {client.product.code}, richiesto {prod.code}: usare "
+                         f"client_for('{prod.code}')")
     snap = client.snapshot(busdate)
     chain = prepare_prices(snap)
     store = SpotStore.for_product(prod, client)
@@ -109,18 +112,20 @@ def load_market(code: str = "OEDV", busdate: date | None = None, client: EurexCl
     return MarketData(snap, spot, series, fwd, pts, q, ext, discount)
 
 
-def load_external(prod: Product, client: EurexClient, busdate: date) -> ExternalData:
-    """Future sull'indice, future sui dividendi (Eurex) e curva di sconto della valuta; ogni fonte è opzionale."""
+def load_external(prod: Product, client: EurexClient | FileClient, busdate: date) -> ExternalData:
+    """Future sull'indice, future sui dividendi (stessa borsa delle opzioni) e curva di sconto della valuta; ogni
+    fonte è opzionale. Con i dati da file i future ci sono solo se importati."""
     ext = ExternalData(currency=prod.currency, index_futures_code=prod.index_futures_code,
-                       div_futures_code=prod.div_futures_code, total_return=prod.is_total_return)
-    if prod.index_futures_id:
+                       div_futures_code=prod.div_futures_code, total_return=prod.is_total_return,
+                       exchange=prod.source_label)
+    if prod.index_futures_code and (prod.index_futures_id or prod.is_file_feed):
         try:
             ext.futures, ext.futures_header = client.futures_overview(prod.index_futures_id, prod.index_futures_code,
                                                                       busdate)
         except Exception:
             pass
     ext.eurex_spot = client.underlying_close(busdate)
-    if prod.div_futures_id:
+    if prod.div_futures_code and (prod.div_futures_id or prod.is_file_feed):
         try:
             ext.div_futures, _ = client.futures_overview(prod.div_futures_id, prod.div_futures_code, busdate)
         except Exception:

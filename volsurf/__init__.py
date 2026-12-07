@@ -1,4 +1,4 @@
-"""ImplyVol – superfici di volatilità implicita da opzioni quotate Eurex.
+"""ImplyVol – superfici di volatilità implicita da opzioni quotate su indici (Eurex, Euronext).
 
 `volsurf` è il package Python dell'app ImplyVol. Nome, versione e crediti sono
 definiti solo qui: app Streamlit, report, export e notebook li leggono da questo modulo.
@@ -6,10 +6,10 @@ definiti solo qui: app Streamlit, report, export e notebook li leggono da questo
 import html as _html
 import sys as _sys
 
-__version__ = "1.0.0"  # versionamento semantico: MAJOR.MINOR.PATCH
+__version__ = "1.1.0"  # versionamento semantico: MAJOR.MINOR.PATCH
 
 APP_NAME = "ImplyVol"
-APP_TAGLINE = "Superfici di volatilità implicita da opzioni quotate Eurex"
+APP_TAGLINE = "Superfici di volatilità implicita da opzioni quotate su indici (Eurex, Euronext)"
 AUTHOR = "Alessandro Caforio"
 AUTHOR_URL = "https://www.linkedin.com/in/alessandrocaforio/"
 AUTHOR_NOTE = "con supporto AI"

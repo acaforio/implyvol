@@ -85,9 +85,16 @@ def profile(expo: pd.DataFrame, vs, spot: float, convention: str, multiplier: fl
     return df
 
 
+NO_OPEN_INTEREST = ("Nessuna posizione aperta (open interest nullo su tutte le serie): non ci sono esposizioni da "
+                    "aggregare. È il caso dei prodotti senza scambi (es. alcune opzioni settoriali), dove i settlement "
+                    "della borsa esistono ma nessuno detiene le opzioni.")
+
+
 def explain(agg: dict, prof: pd.DataFrame, convention: str, spot: float, ccy: str = "EUR") -> str:
     t = agg["total"]
     bs = agg["by_strike"]
+    if bs.empty or not t["gamma_cash_1pct"] > 0:
+        return NO_OPEN_INTEREST
     top = bs["gamma_cash_1pct"].idxmax()
     lines = [f"Gamma aperta complessiva (assoluta): **{t['gamma_cash_1pct'] / 1e6:,.2f} mln {ccy} per 1%** di movimento "
              f"dell'indice; vega aperta {t['vega_cash_1pt'] / 1e6:,.2f} mln {ccy} per punto di vol.",

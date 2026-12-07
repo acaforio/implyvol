@@ -1,4 +1,6 @@
-"""Costruttori di grafici Plotly per il tema scuro dell'app.
+"""Costruttori di grafici Plotly di ImplyVol (usati dall'app, dai notebook e da `volsurf.lite`).
+
+Tema scuro di default (app); `set_theme("light")` per notebook e report su sfondo bianco.
 
 Palette validata (skill dataviz, gradini per superficie scura): categorica in ordine fisso, sequenziale blu
 (scuro = valori bassi, chiaro = valori alti), divergente blu↔rosso con punto medio grigio.
@@ -232,3 +234,111 @@ def density(d: pd.DataFrame, raw: pd.DataFrame | None, spot=None, F=None):
         fig.add_vline(x=F, line=dict(color=INK2, dash="dot"), annotation_text="forward",
                       annotation_font_color=INK2)
     return _layout(fig, None, "indice a scadenza", "densità risk-neutral", 380)
+
+
+# ------------------------------------------------------------------ sezione Investimento
+def _hex_rgba(h, a):
+    h = h.lstrip("#")
+    return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{a})"
+
+
+def price_cone(mv: pd.DataFrame, spot=None, height=380):
+    """Cono implicito dei prezzi: banda ±1σ lognormale per maturity attorno al forward."""
+    fig = go.Figure()
+    x = mv["T"]
+    fig.add_trace(go.Scatter(x=x, y=mv["banda +1σ"], mode="lines", line=dict(color=SERIES[0], width=1.5),
+                             name="+1σ", hovertemplate="%{y:,.0f}<extra>+1σ</extra>"))
+    fig.add_trace(go.Scatter(x=x, y=mv["banda −1σ"], mode="lines", line=dict(color=SERIES[0], width=1.5),
+                             fill="tonexty", fillcolor=_hex_rgba(SERIES[0], 0.16), name="−1σ",
+                             hovertemplate="%{y:,.0f}<extra>−1σ</extra>"))
+    fig.add_trace(go.Scatter(x=x, y=mv["forward"], mode="lines+markers", line=dict(color=SERIES[1], width=2),
+                             marker=dict(size=6), name="forward", customdata=mv["tenor"],
+                             hovertemplate="%{customdata}: %{y:,.0f}<extra>forward</extra>"))
+    if spot:
+        fig.add_hline(y=spot, line=dict(color=INK2, dash="dot"), annotation_text="spot", annotation_font_color=INK2)
+    fig = _layout(fig, None, "maturity (anni)", "livello dell'indice", height)
+    fig.update_xaxes(type="log", tickvals=[1 / 12, 0.25, 0.5, 1, 2, 3, 5], ticktext=["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y"])
+    return fig
+
+
+def vol_cone(cc: pd.DataFrame, height=360):
+    """Cono della vol realizzata (min–max e 25–75%) con la vol implicita ATM sullo stesso orizzonte."""
+    fig = go.Figure()
+    x = cc["finestra"]
+    for lo, hi, a, nm in (("min %", "max %", 0.12, "realizzata min–max"), ("25% %", "75% %", 0.28, "realizzata 25–75%")):
+        fig.add_trace(go.Scatter(x=x, y=cc[hi], mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=x, y=cc[lo], mode="lines", line=dict(width=0), fill="tonexty",
+                                 fillcolor=_hex_rgba(SERIES[0], a), name=nm, hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=x, y=cc["realizzata attuale %"], mode="lines+markers", name="realizzata attuale",
+                             line=dict(color=SERIES[0], width=2), marker=dict(size=7)))
+    fig.add_trace(go.Scatter(x=x, y=cc["implicita ATM %"], mode="lines+markers", name="implicita ATM",
+                             line=dict(color=SERIES[1], width=2), marker=dict(size=7)))
+    return _layout(fig, None, "finestra / orizzonte", "vol (%)", height)
+
+
+def density_lognormal(d: pd.DataFrame, F=None, spot=None, height=380):
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=d["K"], y=d["density"], mode="lines", name="risk-neutral (smile)",
+                             line=dict(color=SERIES[0], width=2)))
+    fig.add_trace(go.Scatter(x=d["K"], y=d["lognormale"], mode="lines", name="lognormale (vol ATM)",
+                             line=dict(color=SERIES[1], width=2, dash="dash")))
+    for x, lab, pos in ((F, "forward", "top right"), (spot, "spot", "top left")):
+        if x:
+            fig.add_vline(x=x, line=dict(color=INK2, dash="dot"), annotation_text=lab, annotation_font_color=INK2,
+                          annotation_position=pos)
+    lo = float(d.loc[d["density"] > d["density"].max() * 1e-3, "K"].min())
+    hi = float(d.loc[d["density"] > d["density"].max() * 1e-3, "K"].max())
+    fig = _layout(fig, None, "indice a scadenza", "densità", height)
+    fig.update_xaxes(range=[lo, hi])
+    return fig
+
+
+def forward_vol_bars(fv: pd.DataFrame, height=340):
+    """Vol forward tra scadenze quotate consecutive (asse a categorie: una scadenza per punto) e vol ATM; le gobbe
+    segnalate come possibili eventi sono evidenziate."""
+    x = pd.to_datetime(fv["a"]).dt.strftime("%b-%y")
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=x, y=fv["vol forward %"], mode="lines+markers", name="vol forward tra scadenze",
+                             line=dict(color=SERIES[0], width=2, shape="hv"), marker=dict(size=6),
+                             customdata=fv["da"], hovertemplate="%{customdata} → %{x}: %{y:.2f}%<extra></extra>"))
+    fig.add_trace(go.Scatter(x=x, y=fv["vol ATM %"], mode="lines", name="vol ATM a scadenza",
+                             line=dict(color=SERIES[1], width=2)))
+    ev = fv["evento?"].to_numpy()
+    if ev.any():
+        fig.add_trace(go.Scatter(x=x[ev], y=fv.loc[ev, "vol forward %"], mode="markers", name="gobba (possibile evento)",
+                                 marker=dict(color=STATUS["warning"], size=13, symbol="diamond",
+                                             line=dict(color=INK, width=1))))
+    fig = _layout(fig, None, "scadenza finale dell'intervallo", "vol (%)", height)
+    fig.update_xaxes(type="category")
+    return fig
+
+
+# ------------------------------------------------------------------ strategy builder
+def payoff(prof: pd.DataFrame, ref=None, breakevens=(), ccy="EUR", horizon_label="oggi", height=420):
+    """P&L della strategia a scadenza (linea piena) e all'orizzonte (tratteggio), con zero, riferimento e
+    breakeven. prof: colonne indice, 'a scadenza' ed eventualmente 'orizzonte' (da strategy.profiles)."""
+    fig = go.Figure()
+    y = prof["a scadenza"]
+    fig.add_trace(go.Scatter(x=prof["indice"], y=y.where(y >= 0), mode="lines", line=dict(width=0),
+                             fill="tozeroy", fillcolor=_hex_rgba(STATUS["good"], 0.12), hoverinfo="skip",
+                             showlegend=False))
+    fig.add_trace(go.Scatter(x=prof["indice"], y=y.where(y <= 0), mode="lines", line=dict(width=0),
+                             fill="tozeroy", fillcolor=_hex_rgba(STATUS["critical"], 0.10), hoverinfo="skip",
+                             showlegend=False))
+    fig.add_trace(go.Scatter(x=prof["indice"], y=y, mode="lines", name="a scadenza",
+                             line=dict(color=SERIES[0], width=2.5),
+                             hovertemplate="indice %{x:,.0f}: %{y:,.0f} " + ccy + "<extra>a scadenza</extra>"))
+    if "orizzonte" in prof:
+        fig.add_trace(go.Scatter(x=prof["indice"], y=prof["orizzonte"], mode="lines", name=horizon_label,
+                                 line=dict(color=SERIES[1], width=2, dash="dash"),
+                                 hovertemplate="indice %{x:,.0f}: %{y:,.0f} " + ccy + "<extra>" + horizon_label
+                                               + "</extra>"))
+    fig.add_hline(y=0, line=dict(color=AXIS, width=1))
+    if ref:
+        fig.add_vline(x=ref, line=dict(color=INK2, dash="dot"), annotation_text="spot",
+                      annotation_font_color=INK2, annotation_position="top left")
+    for b in breakevens:
+        if prof["indice"].min() <= b <= prof["indice"].max():
+            fig.add_vline(x=b, line=dict(color=INK2, dash="dash", width=1), annotation_text=f"BE {b:,.0f}",
+                          annotation_font_color=INK2, annotation_position="bottom right")
+    return _layout(fig, None, "indice", f"P&L ({ccy})", height)

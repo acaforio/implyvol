@@ -421,6 +421,46 @@ def test_provisional_cache_refresh_and_history_futures(tmp_path):
     assert got == []
 
 
+def test_history_days_window_and_minimum(tmp_path):
+    from dataclasses import replace
+    from datetime import timedelta
+    from volsurf.data import eurex
+    from volsurf.data.eurex import (ALL_DATES, DEFAULT_HISTORY_DAYS, MIN_HISTORY_DAYS, EurexClient,
+                                    last_sessions, resolve_history_days)
+    from volsurf.products import get_product
+    prod = get_product("OESX")
+    assert DEFAULT_HISTORY_DAYS == 5 and MIN_HISTORY_DAYS == 3
+    assert resolve_history_days(None, prod) == 5
+    assert resolve_history_days(None, replace(prod, history_days=8)) == 8      # valore per prodotto
+    assert resolve_history_days(4, prod) == 4 and resolve_history_days("6") == 6
+    assert resolve_history_days(ALL_DATES) is None and resolve_history_days("ALL") is None
+    for bad in (2, "1", 0):
+        with pytest.raises(ValueError):
+            resolve_history_days(bad, prod)
+
+    days = [BD - timedelta(days=i) for i in range(12)]
+    assert last_sessions(days, 3) == sorted(days)[-3:]
+    assert last_sessions(days + days[:2], None) == sorted(days)               # tutte, senza duplicati
+
+    cl = EurexClient(prod, cache_dir=tmp_path, offline=True)
+    cl.trading_dates = lambda refresh=True: sorted(days, reverse=True)
+    seen = []
+    cl.snapshot = lambda d: seen.append(d) or "snap"
+    assert list(cl.history(with_futures=False)) == sorted(days)[-5:]          # default: ultime 5 sedute
+    seen.clear(); cl.history(days=3, with_futures=False)
+    assert seen == sorted(days)[-3:]
+    seen.clear(); cl.history(days=ALL_DATES, with_futures=False)
+    assert seen == sorted(days)
+    # intervallo esplicito senza days: tutte le date dell'intervallo; con days: le ultime dell'intervallo
+    seen.clear(); cl.history(start=days[9], end=days[2], with_futures=False)
+    assert seen == sorted(days[2:10])
+    seen.clear(); cl.history(end=days[4], days=3, with_futures=False)
+    assert seen == sorted(days[4:7])
+    with pytest.raises(ValueError):
+        cl.history(days=2)
+    assert eurex.main.__doc__ and "--days" in eurex.main.__doc__
+
+
 def test_rate_curve_nodes_and_cache_roundtrip():
     from volsurf.data.rates import RateCurve
     # nodi CHF: SARON a T=0, tassi spot annuali convertiti in continui con ln(1+r)
@@ -475,3 +515,256 @@ def test_load_market_rejects_client_of_other_product(tmp_path):
     from volsurf.data.eurex import EurexClient
     with pytest.raises(ValueError, match="OEDV"):
         pipeline.load_market("OESX", BD, client=EurexClient("OEDV", cache_dir=tmp_path, offline=True))
+
+
+def test_exposures_without_open_interest():
+    from volsurf.analytics import exposures
+    cols = ["strike", "expiry", "cp", "open_interest", "gamma_cash_1pct", "vega_cash_1pt", "delta_cash"]
+    empty = pd.DataFrame({c: pd.Series(dtype=object if c in ("expiry", "cp") else float) for c in cols})
+    conv = next(iter(exposures.CONVENTIONS))
+    ag = exposures.aggregate(empty, conv)
+    assert ag["by_strike"].empty
+    assert exposures.explain(ag, pd.DataFrame(), conv, 100.0) == exposures.NO_OPEN_INTEREST
+
+
+# ---------------------------------------------------------------- sezione Investimento
+def test_investment_flat_surface_closed_forms():
+    from scipy.special import ndtr
+    from volsurf.analytics import investment as inv
+    vs, ch, *_ = build(flat, "svi")
+    T, s = 1.0, 0.2
+    sd = s * np.sqrt(T)
+    # strike 25Δ in forma chiusa: d1 = −k/σ√T + σ√T/2 = ∓N⁻¹(0.75)
+    kc = inv.strike_for_delta(vs, T, 0.25)
+    assert kc == pytest.approx(0.6744898 * sd + sd * sd / 2, abs=2e-3)
+    r = inv.rr_bf(vs, T)
+    assert abs(r["RR 25Δ (pti)"]) < 0.05 and abs(r["BF 25Δ (pti)"]) < 0.05
+    mv = inv.expected_moves(vs, ["1Y"]).iloc[0]
+    F, DF = float(vs.curve.forward(T)), float(vs.curve.df(T))
+    assert mv["straddle ATM (pti)"] == pytest.approx(2 * DF * F * (2 * ndtr(sd / 2) - 1), rel=2e-3)
+    assert mv["movimento 1σ %"] == pytest.approx(20.0, abs=0.1)
+    assert mv["P(dentro ±1σ) %"] == pytest.approx(68.27, abs=0.5)     # lognormale: banda ±1σ = 68.27%
+    d = inv.density_vs_lognormal(vs, T)
+    tl = inv.tail_table(d)
+    np.testing.assert_allclose(tl["rapporto"], 1.0, atol=0.03)
+    pr = inv.probabilities(vs, T, [F * 0.9, F * 1.1], S0)
+    np.testing.assert_allclose(pr["P(S_T > L) %"], pr["P(S_T > L) lognormale %"], atol=0.3)
+    # coperture: con vol piatta lo skew non costa nulla; collar a costo zero: call = put
+    hc = inv.hedge_costs(vs, S0, ["1Y"]).iloc[0]
+    assert abs(hc["costo skew put % S"]) < 0.02 and abs(hc["vol venduta − comprata spread (pti)"]) < 0.2
+    kz = hc["call collar costo zero % S"] / 100 * S0
+    put = float(black.price(F, 0.95 * S0, T, s, DF, "P"))
+    assert float(black.price(F, kz, T, s, DF, "C")) == pytest.approx(put, rel=5e-3)
+    # view: stessa probabilità del mercato → differenza nulla; movimento coerente con la vol ATM → nessuna differenza
+    p_mkt = inv.view_check(vs, T, F * 1.1, 0.5)["P mercato (S_T > L)"]
+    assert inv.view_check(vs, T, F * 1.1, p_mkt)["differenza (pp)"] == pytest.approx(0.0, abs=1e-9)
+    vv = inv.vol_view(vs, T, sd * np.sqrt(2 / np.pi) * 100)
+    assert vv["differenza vol (pti)"] == pytest.approx(0.0, abs=0.1)
+    # RR grezzo dai settlement: nullo su superficie piatta
+    from volsurf.analytics import sentiment as se
+    assert abs(inv.raw_rr_bf(se.enrich(ch, BD, 0.1, S0), 0.25)["RR"]) < 0.05
+
+
+def test_investment_forward_variance_hump_and_regime():
+    from volsurf.analytics import investment as inv
+    # varianza totale con un salto tra la scadenza a 6 mesi e quella a 1 anno: evento nell'intervallo
+    T_ev = expiry_time(BD, EXPIRIES[3])
+
+    def hump(k, T):
+        return np.sqrt((0.04 * T + (0.01 if T >= T_ev - 1e-9 else 0.0)) / T)
+
+    vs, *_ = build(hump, "svi")
+    fv = inv.forward_variance(vs)
+    flagged = fv[fv["evento?"]]
+    assert list(flagged["a"]) == [str(EXPIRIES[3])]
+    assert flagged["vol forward %"].iloc[0] == pytest.approx(np.sqrt(0.04 + 0.01 / (T_ev - expiry_time(BD, EXPIRIES[2]))) * 100, abs=0.3)
+    vs0, *_ = build(flat, "svi")
+    assert not inv.forward_variance(vs0)["evento?"].any()
+
+    # regime: storia sintetica in cui oggi la vol è alta e la curva invertita → stress
+    n = 30
+    hist = pd.DataFrame({"vol ATM 1M grezza": np.r_[np.full(n - 1, 15.0) + np.arange(n - 1) * 0.01, 30.0],
+                         "inclinazione 1M−1Y (pti)": np.r_[np.full(n - 1, -2.0), 6.0],
+                         "skew 3M 90-100 (pti)": np.r_[np.linspace(4, 6, n - 1), 8.0],
+                         "RR 25Δ 3M (pti)": np.r_[np.linspace(-4, -5, n - 1), -9.0],
+                         "VRP 1M (pti)": np.r_[np.full(n - 1, 3.0), -5.0]},
+                        index=[BD - timedelta(days=n - i) for i in range(n)])
+    reg = inv.regime(hist).set_index("indicatore")
+    assert reg.loc["livello vol ATM 1M (%)", "stato"] == "alto"
+    assert reg.loc["term structure 1M−1Y (pti)", "stato"] == "backwardation"
+    assert reg.loc["skew 3M 90−100 (pti)", "stato"] == "ripido"
+    assert reg.loc["risk reversal 25Δ 3M (pti)", "stato"] == "put molto care"
+    assert reg.loc["VRP 1M (pti)", "stato"] == "negativo"
+    lab = inv.regime_label(reg.reset_index(), fv)
+    assert lab.startswith("stress con domanda di protezione") and "dopo uno shock" in lab and "evento atteso" in lab
+    assert "stress" in inv.explain_allocation(lab, reg.reset_index(), fv)
+
+
+def test_file_feed_import_and_load_market(tmp_path):
+    """Catena da file (formato 'all'italiana': ';', virgola decimale, Call/Put, date gg/mm/aaaa) → FileClient →
+    load_market con la stessa pipeline dei prodotti Eurex."""
+    from volsurf import pipeline
+    from volsurf.data.clients import client_for
+    from volsurf.data.eurex import EurexClient
+    from volsurf.data.filefeed import FileClient, third_friday
+    assert third_friday(2027, 12) == date(2027, 12, 17)
+    ch = synthetic_chain(flat)
+    raw = pd.DataFrame({
+        "Data": [d.strftime("%d/%m/%Y") for d in ch["busdate"]],
+        "Scadenza": [d.strftime("%d/%m/%Y") for d in ch["expiry"]],
+        "Tipo": ch["cp"].map({"C": "Call", "P": "Put"}),
+        "Strike": ch["strike"].map(lambda x: f"{x:.0f}"),
+        "Prezzo settlement": ch["settle"].map(lambda x: f"{x:.4f}".replace(".", ",")),
+        "OI": ch["open_interest"].map(lambda x: f"{x:.0f}"),
+        "Sottostante": f"{S0:.2f}".replace(".", ","),
+    })
+    bad = raw.iloc[[0, 1]].copy()
+    bad.loc[bad.index[0], "Strike"] = "abc"            # riga non valida
+    raw = pd.concat([raw, bad], ignore_index=True)       # la seconda è un duplicato
+    data = raw.to_csv(sep=";", index=False).encode("utf-8")
+    client = client_for("PXA", cache_dir=tmp_path)
+    assert isinstance(client, FileClient) and client.cached_dates() == []
+    rep = client.import_chain(data)
+    assert rep.dates == [BD] and rep.expiries[BD] == len(EXPIRIES)
+    assert rep.dropped == {"strike non valido": 1, "duplicati": 1} and rep.rows_kept == len(ch)
+    assert client.cached_dates() == [BD] and client.underlying_close(BD) == pytest.approx(S0)
+    assert client.import_futures(pd.DataFrame({"expiry": ["2027-03"], "settle": [2490.5]}), busdate=BD) == 1
+    fut, hdr = client.futures_overview(None, "FCE", BD)
+    assert fut["expiry"].iloc[0] == date(2027, 3, 19) and hdr["underlyingClosingPrice"] == pytest.approx(S0)
+    md = pipeline.load_market("PXA", BD, client=client)
+    assert md.spot == pytest.approx(S0) and len(md.external.futures) == 1
+    assert np.allclose(md.fwd["F"], S0 * np.exp((R - Q) * md.fwd["T"].to_numpy()), rtol=1e-4)
+    vs = pipeline.build(md)
+    assert float(vs.vol_k(np.array([0.0]), 1.0)[0]) == pytest.approx(0.2, abs=2e-3)
+    assert client.history(days=3) and set(client.history(days=3)) == {BD}
+    with pytest.raises(ValueError, match="client_for"):
+        EurexClient("PXA", cache_dir=tmp_path)
+
+
+def test_lite_synthetic_chain():
+    """volsurf.lite su una catena sintetica: la superficie ritrova la vol in ingresso, nessun arbitraggio, le
+    funzioni restituiscono DataFrame e figure."""
+    import plotly.graph_objects as go
+    from volsurf import lite as vl
+    ch = vl.synthetic_chain(atm=0.20, skew=-0.12, curvature=0.08)
+    vs = vl.surface_from_chain(ch, spot=2500)
+    assert abs(vl.vol(vs, moneyness=1.0, tenor="1Y") - 20.0) < 0.05
+    # skew 90–110 a 1Y atteso dalla forma sintetica: σ(k) = atm + skew·k/√(1+T) + curvature·k² su base forward
+    sk = vl.skew(vs, ["1Y"]).loc["1Y", "skew (pti)"]
+    k90, k110 = np.log(0.9), np.log(1.1)
+    expected = ((-0.12 * k90 / np.sqrt(2) + 0.08 * k90 ** 2) - (-0.12 * k110 / np.sqrt(2) + 0.08 * k110 ** 2)) * 100
+    assert abs(sk - expected) < 0.1
+    a = vl.arbitrage(vs)
+    assert a["butterfly_n"] == 0 and a["calendar_n"] == 0
+    m = vl.matrix(vs)
+    assert m.shape[0] >= 10 and np.isfinite(m.to_numpy(float)).all()
+    q = vl.quote(vs, moneyness=1.0, tenor="1Y")
+    assert list(q.index) == ["call", "put"]
+    pr = vl.probabilities(vs, "1Y", moneyness=(0.9, 1.1))
+    assert pr["P(S_T > L) %"].is_monotonic_decreasing
+    for f in (vl.plot_surface, vl.plot_smile, vl.plot_matrix, vl.plot_term_structure, vl.plot_density):
+        assert isinstance(f(vs), go.Figure)
+
+
+def test_strategy_builder_synthetic():
+    """Strategy builder su catena sintetica: prezzi di mercato = settlement, breakeven della call = K + premio/DF,
+    forward sintetico a P&L nullo, valore atteso risk-neutral ≈ 0 a prezzi di modello, costo di esecuzione al centro
+    della griglia di scenari, capitale protetto a scadenza."""
+    from volsurf import lite as vl, strategy as sg
+    ch = vl.synthetic_chain(tick=0.1)
+    vs = vl.surface_from_chain(ch, spot=2500)
+    e = vs.expiries[3]
+    K = sg.nearest_strike(vs, e, 2500)
+    # call: settlement e breakeven
+    pr = sg.price_legs(vs, [sg.Leg("C", K, e, 1)], ch, 0.1, 0.0, 0.0, 0.0)
+    assert pr["fonte"].iloc[0] == "mercato"
+    settle = ch[(ch["expiry"] == e) & (ch["cp"] == "C") & (ch["strike"] == K)]["settle"].iloc[0]
+    assert abs(pr["mark"].iloc[0] - settle) < 1e-9
+    s = sg.summary(vs, pr)
+    assert np.isinf(s["profitto massimo (cash)"])
+    assert abs(s["breakeven"][0] - (K + pr["mark"].iloc[0] / pr["DF"].iloc[0])) < 0.5
+    # a prezzi di modello (nessun settlement) il P&L atteso risk-neutral è circa zero
+    pm = sg.price_legs(vs, [sg.Leg("C", K, e, 1)], ch.iloc[:0], 0.1, 0.0, 0.0, 0.0)
+    sm = sg.summary(vs, pm)
+    assert abs(sm["P&L atteso risk-neutral (cash)"]) < 0.005 * sm["premio netto mark (cash)"]
+    # forward sintetico: call − put − future = 0 a scadenza (a meno dell'arrotondamento al tick)
+    legs = [sg.Leg("C", K, e, 1), sg.Leg("P", K, e, -1), sg.Leg("F", 0.0, e, -1)]
+    p = sg.pnl(vs, sg.price_legs(vs, legs, ch, 0.1, 0.0), np.linspace(1500, 3500, 9), executable=False)
+    assert np.abs(p["P&L (pti)"]).max() < 0.2
+    # al centro della griglia di scenari (oggi, indice e vol fermi) il P&L è meno il costo di esecuzione
+    pr = sg.price_legs(vs, sg.template("Put spread", vs, e), ch, 0.1, 2.0, 0.0, 1.5)
+    sc = sg.scenario_grid(vs, pr)
+    cost = sg.summary(vs, pr)["costo di esecuzione totale (cash)"]
+    # (a meno di mezzo tick per gamba: oggi le gambe si rivalutano sul modello, il premio è il settlement arrotondato)
+    assert abs(sc.loc["+0%", "+0 pti"] + cost) < 0.05 * 2 * vs.multiplier
+    # capitale protetto: a scadenza si perde al massimo il rendimento dello zero coupon più i costi
+    pr = sg.price_legs(vs, sg.template("Capitale protetto", vs, e), ch, 0.1, 0.0)
+    N, DF = pr.loc[pr["tipo"] == "Z", "strike"].iloc[0], pr["DF"].iloc[0]
+    floor = -N * (1 / DF - 1) * vs.multiplier
+    assert sg.summary(vs, pr)["perdita massima (cash)"] >= floor - 1.0
+
+
+def test_strategy_fees_hedge_and_lots():
+    """Tariffario (minimo per ordine, niente commissioni sullo zero coupon, esercizio solo ITM), controvalore,
+    copertura delta con un future di moltiplicatore diverso e lotti interi nei modelli."""
+    from volsurf import lite as vl, strategy as sg
+    ch = vl.synthetic_chain(tick=0.1)
+    vs = vl.surface_from_chain(ch, spot=2500, multiplier=5.0)
+    e = vs.expiries[3]
+    fees = sg.Fees(option=1.0, future=2.0, min_order=5.0, exercise=0.5, close_at_horizon=True)
+    legs = sg.template("Reverse convertible", vs, e, qty=3)
+    pr = sg.price_legs(vs, legs, ch, 0.1, 0.0, fees=fees)
+    z, put = pr[pr["tipo"] == "Z"].iloc[0], pr[pr["tipo"] == "P"].iloc[0]
+    assert z["commissioni (cash)"] == 0.0 and put["commissioni (cash)"] == 5.0      # max(5, 3 × 1)
+    K = put["strike"]
+    # a scadenza: esercizio (3 × 0.5) solo se la put finisce in the money
+    p = sg.pnl(vs, pr, np.array([0.8 * K, 1.2 * K]), executable=True)
+    p0 = sg.pnl(vs, pr, np.array([0.8 * K, 1.2 * K]), executable=False)
+    diff = (p0["P&L (cash)"] - p["P&L (cash)"]).to_numpy()
+    spread_open = 0.0                                  # mezzo spread nullo: restano solo le commissioni
+    assert abs(diff[0] - (5.0 + 1.5 + spread_open)) < 1e-6 and abs(diff[1] - 5.0) < 1e-6
+    # controvalore: lotti × moltiplicatore × spot
+    assert abs(put["controvalore (cash)"] - 3 * 5.0 * 2500) < 1e-6
+    # copertura con un future da 25 per punto (5 opzioni): dopo l'aggiunta il delta residuo è quello previsto
+    legs = sg.template("Call", vs, e, qty=40)
+    pr = sg.price_legs(vs, legs, ch, 0.1, 0.0)
+    h = sg.delta_hedge(vs, pr, 25.0, "FUT")
+    assert h["future arrotondati"] < 0 and h["scadenza future"] >= e
+    pr2 = sg.price_legs(vs, legs + [h["leg"]], ch, 0.1, 0.0)
+    s2 = sg.summary(vs, pr2)
+    assert abs(s2["delta (cash per 1% indice)"] - h["delta residuo (cash per 1% indice)"]) < 1e-6 * 2500
+    assert abs(h["delta residuo (cash per 1% indice)"]) <= 0.5 * 25.0 * h["F future"] * 0.01 + 1e-9
+    # lotti interi in tutti i modelli (anche "Capitale protetto")
+    for name in sg.TEMPLATES:
+        for leg in sg.template(name, vs, vs.expiries[2], qty=2):
+            if leg.kind != "Z":
+                assert float(leg.qty).is_integer(), (name, leg)
+
+
+def test_strategy_simple_explanation():
+    """Spiegazione semplice per ogni modello: passi con i prezzi, tabella a scadenza coerente con il P&L, cedola del
+    reverse convertible e partecipazione del capitale protetto."""
+    import re
+    from volsurf import lite as vl, strategy as sg
+    ch = vl.synthetic_chain(tick=0.1)
+    vs = vl.surface_from_chain(ch, spot=2500, multiplier=10.0)
+    e = vs.expiries[int(np.argmin(np.abs(vs.Ts - 0.5)))]
+    assert set(sg.GUIDE) == set(sg.TEMPLATES)
+    for name in sg.TEMPLATES:
+        pr = sg.price_legs(vs, sg.template(name, vs, e, 0.05, 2, chain=ch), ch, 0.1, multiplier=10.0)
+        s = sg.summary(vs, pr)
+        t = sg.simple_explanation(name, vs, pr, s, "EUR")
+        assert t.startswith(f"#### {name} in parole semplici")
+        assert "Passo per passo" in t and "Quando si usa" in t and "Attenzione" in t
+        steps = re.findall(r"^\d+\. \*\*", t, flags=re.M)
+        assert len(steps) == len(pr)                       # un passo per gamba
+        rows = [r for r in t.splitlines() if r.startswith("| ") and "EUR" in r]
+        assert 5 <= len(rows) <= 12
+        assert not re.search(r"\bnan\b", t) and "-" not in "".join(r.split("|")[3] for r in rows)   # segni tipografici
+        if name == "Reverse convertible":
+            assert "**Cedola.**" in t
+        if name == "Capitale protetto":
+            assert "**Capitale e partecipazione.**" in t
+    t = sg.simple_explanation(None, vs, pr, s, "EUR", modified=True)
+    assert "Strategia personalizzata" in t and "modificate" in t
+

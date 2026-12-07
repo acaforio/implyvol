@@ -1,4 +1,4 @@
-"""Volatilità implicita su opzioni quotate Eurex – app interattiva.
+"""Volatilità implicita su opzioni quotate (Eurex, Euronext) – app interattiva.
 
 Avvio:  streamlit run app/streamlit_app.py
 """
@@ -14,16 +14,19 @@ import streamlit as st
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import charts  # noqa: E402
+from volsurf import plots as charts  # noqa: E402
 from volsurf import APP_NAME, AUTHOR, AUTHOR_NOTE, AUTHOR_URL, __version__, credits_html, stack  # noqa: E402
 from volsurf import diagnostics as dg  # noqa: E402
 from volsurf import curves, export, history as hist, pipeline, references as refs_mod  # noqa: E402
 from volsurf.analytics import density, exposures, localvol, positioning, realized, sentiment, stress, varswap  # noqa: E402,E501
+from volsurf.analytics import investment as inv  # noqa: E402
+from volsurf import strategy as sg  # noqa: E402
 from volsurf.arbitrage import arbitrage_mask, check_surface  # noqa: E402
 from volsurf.data import quality as dq  # noqa: E402
-from volsurf.data.eurex import EurexClient  # noqa: E402
+from volsurf.data.clients import client_for  # noqa: E402
+from volsurf.data.eurex import ALL_DATES, MIN_HISTORY_DAYS, last_sessions, resolve_history_days  # noqa: E402,E501
+from volsurf.data.filefeed import FileClient  # noqa: E402
 from volsurf.data.spot import SpotStore  # noqa: E402
 from volsurf.models import METHODS  # noqa: E402
 from volsurf.products import PRODUCTS, get_product  # noqa: E402
@@ -54,6 +57,9 @@ div[data-testid="stMetricLabel"] p {color: #9c9c9c; font-size: 0.74rem; text-tra
 .reading {background: #131a24; border-left: 3px solid #338ced; border-radius: 8px; padding: 12px 16px; color: #cfd3d8;
           font-size: 0.92rem;}
 section[data-testid="stSidebar"] h1 {font-size: 1.15rem;}
+div[data-testid="stColumn"]:has(.guide-marker) {position: sticky; top: 3.2rem; align-self: flex-start;
+          max-height: calc(100vh - 4.5rem); overflow-y: auto;}
+div[data-testid="stColumn"]:has(.guide-marker) p, div[data-testid="stColumn"]:has(.guide-marker) li {font-size: 0.86rem;}
 .credits {color: #9c9c9c; font-size: 0.74rem; line-height: 1.6; border-top: 1px solid #2a313c;}
 .credits a {color: #cfd3d8; text-decoration: none; border-bottom: 1px solid #3a424d;}
 .credits a:hover {color: #e6e8eb; border-bottom-color: #9c9c9c;}
@@ -85,16 +91,17 @@ STATUS_COLORS = {"interpolato": "", "estrapolato (ala sx)": "background-color: r
 
 # =========================================================================== cache
 @st.cache_resource
-def get_client(code: str) -> EurexClient:
-    return EurexClient(code)
+def get_client(code: str):
+    """EurexClient (API Eurex) o FileClient (dati importati da file), secondo Product.feed."""
+    return client_for(code)
 
 
-@st.cache_data(ttl=3600, show_spinner="Lettura date disponibili da Eurex…")
+@st.cache_data(ttl=3600, show_spinner="Lettura date disponibili…")
 def get_dates(code: str) -> list[date]:
     return get_client(code).trading_dates()
 
 
-@st.cache_resource(show_spinner="Download/lettura settlement Eurex…")
+@st.cache_resource(show_spinner="Download/lettura dei settlement…")
 def get_market(code, busdate, filt: tuple, spot_override, spot_version, discount="pcp"):
     f = QuoteFilters(min_price_ticks=filt[0], otm_only=filt[1], min_vega=filt[2])
     return pipeline.load_market(code, busdate, client=get_client(code), filters=f, spot_override=spot_override,
@@ -163,18 +170,90 @@ def fmt_pct(x):
     return f"{x:.2%}" if pd.notna(x) else "–"
 
 
+# =========================================================================== import da file
+IMPORT_HELP = """
+**Formato del file** (CSV, TXT o Excel; nomi di colonna in italiano o in inglese, maiuscole indifferenti):
+
+| colonna | obbligatoria | esempi di nome | valori |
+|---|---|---|---|
+| scadenza | sì | `expiry`, `scadenza`, `maturity` | data (gg/mm/aaaa, aaaa-mm-gg) o mese (`2027-12`, `Dec-27`: terzo venerdì) |
+| tipo | sì | `cp`, `tipo`, `call_put`, `type` | C/P oppure Call/Put |
+| strike | sì | `strike` | punti indice |
+| settlement | sì | `settle`, `settlement`, `prezzo` | punti indice (virgola o punto decimale) |
+| data di business | se manca va indicata qui | `busdate`, `data`, `date` | un file può contenere più date |
+| open interest, volume | no | `open_interest`/`oi`, `volume` | contratti |
+| chiusura del sottostante | consigliata | `underlying_close`, `spot`, `sottostante` | punti indice (spot del giorno) |
+
+Le righe non valide (strike o prezzo mancanti, tipo diverso da C/P, scadenza non successiva alla data) sono scartate
+e contate nel riepilogo; una data già importata viene sostituita per intero. I dati restano solo nella cache locale
+(`data/cache/<CODICE>/`), esclusa dal repository: usare solo dati che si ha il diritto di utilizzare.
+"""
+
+
+def import_panel(prod_, client_, compact: bool = False):
+    """Import della catena (e dei future collegati) per i prodotti con dati da file."""
+    up = st.file_uploader("Catena di settlement (CSV, TXT, Excel)", type=["csv", "txt", "xlsx", "xls"],
+                          key=f"imp_chain_{prod_.code}")
+    bd = st.date_input("Data di business (se non è nel file)", value=None, format="DD/MM/YYYY",
+                       key=f"imp_bd_{prod_.code}")
+    spot_in = st.number_input("Chiusura del sottostante (0 = dal file)", 0.0, 1e7, 0.0, 1.0,
+                              key=f"imp_spot_{prod_.code}")
+    if up is not None and st.button("Importa catena", key=f"imp_go_{prod_.code}", width="stretch"):
+        try:
+            rep = client_.import_chain(up, busdate=bd, underlying_close=spot_in or None)
+        except Exception as exc:
+            st.error(f"Import non riuscito: {exc}")
+        else:
+            (st.success if rep.dates else st.warning)(rep.summary())
+            if rep.dates and not all(client_.underlying_close(d) for d in rep.dates):
+                st.warning("Chiusura del sottostante assente per alcune date: la moneyness K/S e le analisi sullo "
+                           "spot non saranno disponibili (indicarla qui o nella colonna del file).")
+            st.cache_data.clear()
+            st.cache_resource.clear()
+    futs = [(k, c) for k, c in (("index", prod_.index_futures_code), ("dividend", prod_.div_futures_code)) if c]
+    if futs:
+        lab = {"index": "future sull'indice", "dividend": "future sui dividendi"}
+        kind = st.selectbox("Future collegati (facoltativi)", [k for k, _ in futs],
+                            format_func=lambda k: f"{lab[k]} ({dict(futs)[k]})", key=f"imp_fk_{prod_.code}")
+        upf = st.file_uploader("Settlement del future (colonne scadenza, settlement)", type=["csv", "txt", "xlsx"],
+                               key=f"imp_fut_{prod_.code}")
+        if upf is not None and st.button("Importa future", key=f"imp_fgo_{prod_.code}", width="stretch"):
+            try:
+                n = client_.import_futures(upf, kind=kind, busdate=bd)
+            except Exception as exc:
+                st.error(f"Import non riuscito: {exc}")
+            else:
+                st.success(f"{n} righe di {dict(futs)[kind]} importate.")
+                st.cache_resource.clear()
+    if compact:
+        st.caption("Formato: scadenza, tipo C/P, strike, settlement (+ data, OI, volume, chiusura del sottostante). "
+                   "Dettagli nella pagina iniziale del prodotto o nel modulo volsurf/data/filefeed.py.")
+    else:
+        st.markdown(IMPORT_HELP)
+
+
 # =========================================================================== sidebar
 st.sidebar.title(f"📈 {APP_NAME}")
-st.sidebar.caption("Volatilità implicita · opzioni quotate Eurex · settlement EOD")
+st.sidebar.caption("Volatilità implicita · opzioni su indici Eurex ed Euronext · settlement EOD")
 code = st.sidebar.selectbox("Sottostante", list(PRODUCTS), format_func=lambda c: f"{c} – {PRODUCTS[c].name}")
 prod = get_product(code)
 client = get_client(code)
 c1, c2 = st.sidebar.columns(2)
 if c1.button("🔄 Aggiorna date"):
     get_dates.clear()
+if prod.is_file_feed:
+    with st.sidebar.expander("📥 Importa dati (file)", expanded=not client.cached_dates()):
+        import_panel(prod, client, compact=True)
 dates = get_dates(code)
 if not dates:
-    st.error("Nessuna data disponibile (rete assente e cache vuota).")
+    if prod.is_file_feed:
+        st.title(prod.name)
+        st.info(f"Nessuna data importata per **{prod.code}**. I settlement {prod.source_label} non hanno un'API "
+                "pubblica utilizzabile da programma: si importano da file (fonte con licenza, provider o broker). "
+                "Usare il riquadro **📥 Importa dati** nella barra laterale.")
+        st.markdown(IMPORT_HELP)
+    else:
+        st.error("Nessuna data disponibile (rete assente e cache vuota).")
     sidebar_credits()
     st.stop()
 busdate = st.sidebar.selectbox("Data di business", dates, format_func=lambda d: d.strftime("%a %d/%m/%Y"))
@@ -192,7 +271,8 @@ base = st.sidebar.radio("Moneyness", list(BASES), format_func=BASES.get, horizon
                              "matrici di volatilità di mercato. La superficie è la stessa: cambia solo la griglia su cui la si legge.")
 DISCOUNTS = pipeline.discount_options(prod.currency)   # dipende dalla valuta (EUR: BCE/€STR, CHF: BNS/SARON)
 CCY = prod.currency
-SPOT_SRC = {"stoxx": "STOXX", "eurex": "Eurex", "csv": "CSV"}.get(prod.spot_source, prod.spot_source)
+SPOT_SRC = {"stoxx": "STOXX", "eurex": "Eurex", "csv": "CSV",
+            "exchange": f"chiusura importata ({prod.source_label})"}.get(prod.spot_source, prod.spot_source)
 discount = st.sidebar.selectbox("Sconto per forward e vol implicite", list(DISCOUNTS), format_func=DISCOUNTS.get,
                                 help="Con lo sconto implicito call e put danno la stessa vol; con una curva esterna "
                                      "il forward è ricalcolato come F = K + (C−P)/DF.")
@@ -274,7 +354,7 @@ st.markdown(f"""
   <h1>{prod.name}</h1>
   <div class="sub">Business date {busdate:%d/%m/%Y} · sottostante {prod.underlying_name} ({prod.underlying_code})
   · ISIN {prod.isin} · {len(md.fwd)} scadenze · {int(md.points["used"].sum())} punti IV nel fit</div>
-  <span class="badge">Eurex · settlement EOD</span>
+  <span class="badge">{prod.source_label} · settlement EOD{" · dati importati da file" if prod.is_file_feed else ""}</span>
   <span class="badge">{prod.multiplier:g} {CCY} per punto{" · indice total return" if prod.is_total_return else ""}</span>
   <span class="badge">Spot {f"{spot:,.2f}" if spot else "n.d."}</span>
   <span class="badge">Metodo: {vs.spec.label}</span>
@@ -284,7 +364,7 @@ st.markdown(f"""
 </div>
 """, unsafe_allow_html=True)
 
-SECTIONS = ["Cruscotto", "Superficie", "Analisi", "Mercato", "Rischio", "Bibliografia"]
+SECTIONS = ["Cruscotto", "Investimento", "Strategie", "Superficie", "Analisi", "Mercato", "Rischio", "Bibliografia"]
 section = st.segmented_control("Sezione", SECTIONS, default="Cruscotto", key="section",
                                label_visibility="collapsed") or "Cruscotto"
 
@@ -402,6 +482,199 @@ def panel_dashboard():
     st.markdown(f'<div class="reading"><b>Lettura della superficie</b>{MarkdownIt().render(summ.outcome)}</div>',
                 unsafe_allow_html=True)
     bibliography("superficie")
+
+
+# =========================================================================== INVESTIMENTO
+@st.cache_resource(show_spinner="Storia degli indicatori di regime…")
+def regime_history(code, dates_: tuple, spot_version):
+    ts, en, _ = sentiment_data(code, dates_, spot_version)
+    ser = SpotStore.for_product(get_product(code), get_client(code), offline=True).refresh()
+    return inv.history_table(ts, en, ser)
+
+
+@st.cache_data(show_spinner=False)
+def investment_tables(key):
+    v = get_surface(*key)
+    return inv.expected_moves(v), inv.rr_bf_table(v), inv.forward_variance(v)
+
+
+KPI_SHORT = {"vol ATM 1M grezza": ("Vol ATM 1M", "%"), "inclinazione 1M−1Y (pti)": ("Term 1M−1Y", " pti"),
+             "skew 3M 90-100 (pti)": ("Skew 3M 90−100", " pti"), "RR 25Δ 3M (pti)": ("RR 25Δ 3M", " pti"),
+             "VRP 1M (pti)": ("VRP 1M", " pti")}
+
+
+def kpi_regime(reg: pd.DataFrame, hist_: pd.DataFrame):
+    """Un indicatore per colonna: valore di oggi, percentile e stato, serie delle date in cache."""
+    back = {v: k for k, v in inv.REGIME_COLS.items()}
+    k = st.columns(len(reg))
+    for c, (_, r) in zip(k, reg.iterrows()):
+        col = back[r["indicatore"]]
+        lab, unit = KPI_SHORT.get(col, (r["indicatore"], ""))
+        c.metric(lab, f"{r['oggi']:.2f}{unit}",
+                 f"{r['percentile']:.0f}° pct · {r['stato']}" if np.isfinite(r["percentile"]) else None,
+                 delta_color="off", delta_arrow="off", help=r["lettura"],
+                 chart_data=hist_[col].dropna().round(3).tolist(), chart_type="line")
+
+
+def panel_investment():
+    ds = tuple(sorted(d for d in client.cached_dates() if d <= busdate))
+    main, side = st.columns([3.2, 1.15], gap="large")
+    with side:
+        st.markdown('<div class="guide-marker"></div>', unsafe_allow_html=True)
+        with st.container(border=True):
+            st.markdown(inv.GUIDE)
+    with main:
+        note, sev = inv.data_note(md.snapshot.chain, len(ds), prod.source_label)
+        {"info": st.info, "monitor": st.warning}[sev](f"**Qualità della lettura** · {note}")
+        mv, rr, fv = investment_tables(SKEY)
+        T_of = {t: tenor_to_years(t) for t in ["1M", "3M", "6M", "1Y", "2Y"]}
+
+        # ------------------------------------------------------------------ 1. regime
+        st.subheader("1 · Sintesi: il regime di oggi")
+        definition(inv.DEF_REGIME, "inv_regime")
+        reg, hist_ = pd.DataFrame(), None
+        if len(ds) >= 3:
+            hist_ = regime_history(code, ds, spot_version)
+            reg = inv.regime(hist_)
+        label = inv.regime_label(reg, fv) if not reg.empty else "n.d."
+        if not reg.empty:
+            st.markdown(f'<div class="sect">Regime: {label}<small>percentile sulla storia in cache '
+                        f'({len(ds)} date)</small></div>', unsafe_allow_html=True)
+            kpi_regime(reg, hist_)
+            st.dataframe(reg.drop(columns=["lettura"]).style.format(precision=2), width="stretch", hide_index=True)
+        rrv = rr.set_index("tenor")
+        surf = {"atm1m": mv.set_index("tenor").loc["1M", "vol ATM %"], "atm1y": mv.set_index("tenor").loc["1Y", "vol ATM %"],
+                "rr3m": rrv.loc["3M", "RR 25Δ (pti)"], "bf3m": rrv.loc["3M", "BF 25Δ (pti)"]}
+        explanation(inv.explain_regime(reg, label, surf), "info" if len(ds) >= 20 else "monitor")
+
+        # ------------------------------------------------------------------ 2. movimento atteso
+        st.subheader("2 · Quanto si aspetta il mercato")
+        definition(inv.DEF_MOVE, "inv_movimento")
+        c1, c2 = st.columns(2)
+        with c1:
+            sect("Cono implicito dei prezzi", "banda ±1σ lognormale attorno al forward")
+            st.plotly_chart(charts.price_cone(mv, spot), width="stretch", config={"displayModeBar": False})
+        cc = pd.DataFrame()
+        if not md.spot_series.empty:
+            cc = inv.cone_comparison(realized.cone(realized.realized(md.spot_series)), vs)
+        with c2:
+            sect("Cono della volatilità", "realizzata storica vs implicita sullo stesso orizzonte")
+            if cc.empty:
+                st.info("Storico dello spot insufficiente per il cono della realizzata.")
+            else:
+                st.plotly_chart(charts.vol_cone(cc), width="stretch", config={"displayModeBar": False})
+        st.dataframe(mv.drop(columns=["T"]).style.format(precision=2, thousands=","), width="stretch", hide_index=True)
+        explanation(inv.explain_move(mv, cc, spot, CCY))
+
+        # ------------------------------------------------------------------ 3. asimmetria
+        st.subheader("3 · Con quale asimmetria")
+        definition(inv.DEF_ASYM, "inv_asimmetria")
+        t_as = st.segmented_control("Scadenza", list(T_of), default="1Y", key="inv_asym_t") or "1Y"
+        Ta = T_of[t_as]
+        Fa = float(vs.curve.forward(Ta))
+        d = inv.density_vs_lognormal(vs, Ta)
+        tails = inv.tail_table(d)
+        c1, c2 = st.columns([1.3, 1])
+        with c1:
+            sect(f"Densità a {t_as}", "risk-neutral (smile) vs lognormale con la stessa vol ATM")
+            st.plotly_chart(charts.density_lognormal(d, Fa, spot), width="stretch", config={"displayModeBar": False})
+        with c2:
+            sect("Code", "probabilità a moneyness forward fissa")
+            st.dataframe(tails.style.format(precision=2), width="stretch", hide_index=True)
+        lv_txt = st.text_input("Livelli per le probabilità (in % dello spot, separati da virgola)",
+                               "80, 90, 95, 100, 105, 110, 120", key="inv_levels")
+        try:
+            lv = [float(x) for x in lv_txt.replace(";", ",").split(",") if x.strip()]
+        except ValueError:
+            lv = [80, 90, 100, 110, 120]
+            st.warning("Livelli non validi: uso 80, 90, 100, 110, 120.")
+        ref = spot or Fa
+        st.dataframe(inv.probabilities(vs, Ta, [ref * x / 100 for x in lv], spot).drop(columns=["P(S_T < L) %"])
+                     .style.format(precision=2, thousands=","), width="stretch", hide_index=True)
+        sect("Risk reversal e butterfly 25Δ per tenor", "strike 25Δ in % del forward, vol in %, RR e BF in punti vol")
+        c1, c2 = st.columns([1, 1.45])
+        c1.plotly_chart(charts.grouped_bars(rr.set_index("tenor"), ["RR 25Δ (pti)", "BF 25Δ (pti)"], ylab="pti vol",
+                                            height=340), width="stretch", config={"displayModeBar": False})
+        c2.dataframe(rr.drop(columns=["T", "F", "K put 25Δ", "K call 25Δ"]).rename(columns=lambda c: c.replace(" (pti)", "").replace(" %", ""))
+                     .style.format(precision=2), width="stretch", hide_index=True)
+        rr_pct = None
+        if not reg.empty:
+            m = reg.set_index("indicatore")
+            rr_pct = m.loc[inv.REGIME_COLS["RR 25Δ 3M (pti)"], "percentile"] if inv.REGIME_COLS["RR 25Δ 3M (pti)"] in m.index else None
+        explanation(inv.explain_asymmetry(tails, rr, density.moments(d, Fa), t_as, rr_pct))
+
+        # ------------------------------------------------------------------ 4. quando
+        st.subheader("4 · Quando")
+        definition(inv.DEF_TIMING, "inv_tempo")
+        shape = inv.term_shape(mv)
+        st.plotly_chart(charts.forward_vol_bars(fv), width="stretch", config={"displayModeBar": False})
+        with st.expander("Tabella della varianza forward tra scadenze"):
+            st.dataframe(fv.style.format(precision=2), width="stretch", hide_index=True)
+        explanation(inv.explain_timing(shape, fv))
+
+        # ------------------------------------------------------------------ 5. prezzo
+        st.subheader("5 · A quale prezzo")
+        definition(inv.DEF_PRICE, "inv_prezzo")
+        vr = None
+        if not md.spot_series.empty:
+            cn = realized.cone(realized.realized(md.spot_series))
+            cn = cn[cn["n oss."] >= 10] if not cn.empty else cn   # finestre con storia sufficiente
+            imp = {t: (float(vs.vol_k(0.0, T)), float(np.sqrt(varswap.var_strike_surface(vs, T))))
+                   for t, T in T_of.items() if t in realized.WIN_TENOR.values()}
+            vr = realized.vrp(cn, imp)
+            if vr is not None and not vr.empty:
+                st.dataframe(vr.style.format(precision=2), width="stretch", hide_index=True)
+        S_ref = spot or float(vs.curve.forward(1 / 12))
+        if not spot:
+            st.warning("Spot non disponibile: strike e costi sono riferiti al forward a 1 mese (impostare lo spot "
+                       "nella barra laterale).")
+        c1, c2, c3 = st.columns(3)
+        put_k = c1.number_input("Put comprata (% spot)", 50.0, 120.0, 95.0, 1.0, key="inv_putk") / 100
+        spread_k = c2.number_input("Put venduta nello spread (% spot)", 30.0, 110.0, 80.0, 1.0, key="inv_sprk") / 100
+        call_k = c3.number_input("Call venduta nel collar (% spot)", 80.0, 200.0, 105.0, 1.0, key="inv_callk") / 100
+        hc = inv.hedge_costs(vs, S_ref, list(T_of), put_k, spread_k, call_k)
+        st.plotly_chart(charts.grouped_bars(hc.set_index("tenor"), ["put % S", "put spread % S", "collar % S"],
+                                            ylab="costo (% dello spot)", height=320),
+                        width="stretch", config={"displayModeBar": False})
+        st.dataframe(hc.drop(columns=["T"]).style.format(precision=2), width="stretch", hide_index=True)
+        explanation(inv.explain_price(vr, hc, put_k, spread_k, call_k))
+
+        # ------------------------------------------------------------------ 6. applicazioni
+        st.subheader("6 · Applicazioni")
+        definition(inv.DEF_APPLICATIONS, "inv_applicazioni")
+        a1, a2, a3 = st.tabs(["Asset allocation", "View direzionale", "Copertura"])
+        with a1:
+            explanation(inv.explain_allocation(label, reg, fv) if not reg.empty else
+                        "Servono almeno 3 date in cache per leggere il regime.")
+        with a2:
+            c1, c2, c3, c4 = st.columns(4)
+            t_v = c1.selectbox("Scadenza", list(T_of), index=3, key="inv_view_t")
+            lvl_pct = c2.number_input("Livello (% spot)", 30.0, 200.0, 110.0, 1.0, key="inv_view_lvl")
+            p_user = c3.number_input("Tua P(sopra il livello) %", 0.0, 100.0, 35.0, 1.0, key="inv_view_p") / 100
+            mv_user = c4.number_input("Tuo movimento medio atteso (% assoluto)", 0.0, 100.0, 10.0, 0.5,
+                                      key="inv_view_mv")
+            Tv = T_of[t_v]
+            vc = inv.view_check(vs, Tv, S_ref * lvl_pct / 100, p_user)
+            vv = inv.vol_view(vs, Tv, mv_user)
+            c1, c2 = st.columns(2)
+            c1.dataframe(pd.Series(vc).rename("valore").to_frame().style.format("{:,.4f}"), width="stretch")
+            c2.dataframe(pd.Series(vv).rename("valore").to_frame().style.format("{:,.4f}"), width="stretch")
+            explanation(inv.explain_view(vc, vv))
+        with a3:
+            t_h = st.selectbox("Tenor della copertura", list(hc["tenor"]), index=3, key="inv_hedge_t")
+            r = hc.set_index("tenor").loc[t_h]
+            comp = pd.DataFrame({
+                "costo % S": [r["put % S"], r["put spread % S"], r["collar % S"]],
+                "protezione": [f"sotto {put_k:.0%}", f"tra {put_k:.0%} e {spread_k:.0%} (max {r['protezione max spread % S']:.0f}%)",
+                               f"sotto {put_k:.0%}, rialzo limitato a {call_k:.0%}"],
+                "vol netta (pti)": [-r["vol put %"], r["vol venduta − comprata spread (pti)"],
+                                    r["vol venduta − comprata collar (pti)"]],
+                "skew": ["paga lo skew", "a favore" if r["vol venduta − comprata spread (pti)"] > 0 else "contro",
+                         "contro" if r["vol venduta − comprata collar (pti)"] < 0 else "a favore"]},
+                index=["put", "put spread", "collar"])
+            st.dataframe(comp.style.format(precision=2), width="stretch")
+            st.caption("Vol netta: per la put la vol pagata (negativa); per i verticali vol venduta − vol comprata.")
+            explanation(inv.explain_price(None, hc[hc["tenor"] == t_h], put_k, spread_k, call_k, include_vrp=False))
 
 
 # =========================================================================== SUPERFICIE
@@ -733,7 +1006,7 @@ def panel_export():
     st.subheader("Export per i pricer e report")
     bibliography("export")
     rep = get_arb(*SKEY)
-    cards = [dg.surface_summary(vs, rep, md.quality), dg.generic_card("Qualità dati", dq.DEFINITION, dq.explain(md.quality))]
+    cards = [dg.surface_summary(vs, rep, md.quality), dg.generic_card("Qualità dati", dq.DEFINITION, dq.explain(md.quality, prod.source_label))]
     cards += dg.arbitrage_cards(rep, vs) + [dg.smoothing_card(vs)]
     cards.append(dg.generic_card("Bibliografia e fonti", "Riferimenti per ogni misura calcolata nel report.",
                                  refs_mod.full_markdown(code)))
@@ -852,7 +1125,7 @@ def panel_quality():
     if not q.issues.empty:
         st.dataframe(q.issues, width="stretch", hide_index=True)
     sev = "block" if q.status_counts.get("scartato") else ("monitor" if q.status_counts.get("con riserve") else "info")
-    explanation(dq.explain(q), sev)
+    explanation(dq.explain(q, prod.source_label), sev)
 
 
 def panel_oi():
@@ -881,7 +1154,7 @@ def panel_oi():
             st.dataframe(doi.head(30), width="stretch", hide_index=True)
         except Exception as exc:
             st.caption(f"ΔOI non disponibile: {exc}")
-    explanation(positioning.explain(ch, be, mp, spot, doi, prod.multiplier, CCY))
+    explanation(positioning.explain(ch, be, mp, spot, doi, prod.multiplier, CCY, prod.source_label))
 
 
 @st.cache_resource(show_spinner="Indicatori di sentiment sulla storia in cache…")
@@ -905,7 +1178,8 @@ def panel_sentiment():
     definition(sentiment.DEFINITION, "sentiment")
     ds = tuple(sorted(d for d in client.cached_dates() if d <= busdate))
     if len(ds) < 3:
-        st.info("Servono almeno 3 date in cache: scaricarle da *Mercato → Variazioni tra date*.")
+        st.info(f"Servono almeno 3 date in cache fino al {busdate:%d/%m/%Y} (ora {len(ds)}): scaricarle da "
+                f"*Mercato → Variazioni tra date* (default: ultime {resolve_history_days(None, prod)} sedute).")
         return
     ts, en, spots = sentiment_data(code, ds, spot_version)
     mon = sentiment.monitor_table(ts)
@@ -1018,17 +1292,45 @@ def panel_history():
     st.subheader("Variazioni della superficie tra date")
     definition(hist.DEFINITION, "variazioni")
     cached = client.cached_dates()
-    c1, c2 = st.columns([1, 2])
-    if c1.button(f"⬇️ Scarica tutte le date disponibili ({len(dates)})"):
+    if prod.is_file_feed:
+        st.caption(f"Date importate: {len(cached)}. Per {prod.code} lo storico è quello importato da file "
+                   "(barra laterale, 📥 Importa dati): ogni nuova data importata lo allunga.")
+    else:
+        history_download(cached)
+    if len(cached) < 2:
+        st.info("Servono almeno due date in cache: " + ("importarne un'altra." if prod.is_file_feed
+                                                          else "usare il pulsante di download."))
+        return
+    _history_body(cached)
+
+
+def history_download(cached):
+    """Download dello storico dall'API (prodotti Eurex)."""
+    c0, c1, c2 = st.columns([1, 1.2, 1.4], vertical_alignment="bottom")
+    n_days = c0.number_input("Sedute da scaricare", min_value=MIN_HISTORY_DAYS,
+                             max_value=max(MIN_HISTORY_DAYS, len(dates)), value=resolve_history_days(None, prod),
+                             step=1, key=f"history_days_{code}",
+                             help=f"Sedute Eurex a ritroso dall'ultima disponibile (minimo {MIN_HISTORY_DAYS}: il "
+                                  "sentiment richiede 3 date). Le date già in cache non si riscaricano.")
+    window = last_sessions(dates, int(n_days))
+    n_new = sum(d not in cached for d in window)
+    choice = None
+    if c1.button(f"⬇️ Scarica le ultime {int(n_days)} sedute ({n_new} nuove)", width="stretch"):
+        choice = int(n_days)
+    if c2.button(f"⬇️ Scarica tutte le date disponibili ({len(dates)}, "
+                 f"{sum(d not in cached for d in dates)} nuove)", width="stretch"):
+        choice = ALL_DATES
+    if choice is not None:
         p = st.progress(0.0)
-        client.history(progress=lambda i, n, d: p.progress(i / n, f"{d}"))
+        client.history(days=choice, progress=lambda i, n, d: p.progress(i / n, f"{d}"))
         p.empty()
         get_dates.clear()
         st.rerun()
-    c2.caption(f"Date in cache: {len(cached)}. Lo storico in cache cresce a ogni utilizzo.")
-    if len(cached) < 2:
-        st.info("Servono almeno due date in cache: usare il pulsante di download.")
-        return
+    st.caption(f"Date in cache: {len(cached)}. Lo storico in cache cresce a ogni utilizzo; Eurex espone circa "
+               "2 mesi di date, quindi la cache è l'unico storico più lungo.")
+
+
+def _history_body(cached):
     a, b = st.columns(2)
     dB = a.selectbox("Data finale (B)", cached, index=0)
     dA = b.selectbox("Data iniziale (A)", [d for d in cached if d < dB] or cached, index=0)
@@ -1080,6 +1382,9 @@ def panel_exposures():
         return
     conv = st.radio("Convenzione sulla posizione dei dealer", list(exposures.CONVENTIONS), horizontal=True)
     ex = exposures.compute(md.snapshot.chain, vs, busdate, spot, prod.multiplier)
+    if ex.empty:
+        explanation(exposures.NO_OPEN_INTEREST)
+        return
     ag = exposures.aggregate(ex, conv)
     pr = exposures.profile(ex, vs, spot, conv, prod.multiplier)
     bs = ag["by_strike"] / 1e6
@@ -1138,11 +1443,205 @@ def panel_stress():
             show_card(c)
 
 
+# =========================================================================== STRATEGIE
+def _exp_label(e):
+    return f"{pd.Timestamp(e):%b-%y} · {(e - busdate).days} g"
+
+
+def panel_strategy():
+    st.subheader("Strategy builder")
+    defbox = st.container()          # definizione: si riempie dopo il calcolo, con i numeri della strategia
+
+    def fill_definition(simple: str | None = None):
+        with defbox:
+            with st.expander("📖 Definizione", expanded=False):
+                if simple:
+                    st.markdown(simple)
+                    st.divider()
+                    st.markdown("#### Definizione tecnica")
+                st.markdown(sg.DEFINITION)
+            bibliography("strategie")
+
+    with st.expander(f"📄 Condizioni del contratto {prod.code}", expanded=False):
+        st.dataframe(pd.DataFrame(prod.terms(spot), columns=["voce", "condizione"]), width="stretch",
+                     hide_index=True)
+        st.caption(f"Fonte: specifiche ufficiali {prod.source_label} ({prod.page_url}). Quantità in **lotti**: "
+                   f"un lotto è un contratto da {prod.multiplier:g} {CCY} per punto indice; le commissioni del "
+                   "broker \"per lotto\" si applicano a ogni contratto negoziato.")
+    exps = list(vs.expiries)
+    chain = md.snapshot.chain
+    c1, c2, c3, c4 = st.columns([2.2, 2, 1.2, 1])
+    names = list(sg.TEMPLATES)
+    tpl = c1.selectbox("Modello di partenza", names, index=names.index("Put spread"), key="sg_tpl")
+    i6 = int(np.argmin(np.abs(vs.Ts - 0.5)))
+    e1 = c2.selectbox("Scadenza", exps, index=i6, format_func=_exp_label, key="sg_exp")
+    width = c3.number_input("Distanza strike OTM (%)", 1.0, 40.0, 5.0, 1.0, key="sg_w")
+    qty = c4.number_input("Lotti", 1, 100000, 1, 1, key="sg_q")
+    st.caption(f"{sg.TEMPLATES[tpl]} Strike in % dello spot, arrotondati a quelli quotati; la tabella delle gambe "
+               "si può modificare (tipo, strike, scadenza, lotti: positivi = acquisto, negativi = vendita; "
+               "moltiplicatore vuoto = quello del prodotto) e ampliare con nuove righe.")
+    sig = (code, busdate, method, tpl, e1, width, qty)
+    if st.session_state.get("sg_sig") != sig:
+        try:
+            legs0 = sg.template(tpl, vs, e1, width / 100, qty, chain=chain)
+        except ValueError as exc:
+            fill_definition()
+            st.warning(str(exc))
+            return
+        _set_legs(sg.legs_frame(legs0), sig)
+        st.session_state["sg_base"] = _legs_key(legs0)
+    legs_df = st.data_editor(
+        st.session_state["sg_legs"], num_rows="dynamic", width="stretch", hide_index=True,
+        key=f"sg_editor_{st.session_state['sg_ver']}",
+        column_config={
+            "tipo": st.column_config.SelectboxColumn("tipo", options=list(sg.KINDS.values()), required=True),
+            "strike": st.column_config.NumberColumn("strike (zero coupon: nozionale in punti)", format="%.2f"),
+            "scadenza": st.column_config.SelectboxColumn(
+                "scadenza", options=sorted({str(e) for e in exps} | set(st.session_state["sg_legs"]["scadenza"])),
+                required=True),
+            "quantità": st.column_config.NumberColumn("lotti", format="%g", step=1.0),
+            "moltiplicatore": st.column_config.NumberColumn(f"valore del punto ({CCY})", format="%g")})
+    legs = sg.legs_from_frame(legs_df)
+    if not legs:
+        fill_definition()
+        st.info("Nessuna gamba con quantità diversa da zero.")
+        return
+
+    with st.expander("Costi di esecuzione (spread e tariffario del broker) e ipotesi di rivalutazione",
+                     expanded=False):
+        k1, k2, k3 = st.columns(3)
+        hs_t = k1.number_input("Mezzo spread minimo (tick)", 0.0, 100.0, 1.0, 0.5, key="sg_hst",
+                               help=f"Tick del prodotto: {prod.tick:g} punti = {prod.tick * prod.multiplier:g} {CCY} "
+                                    "per lotto.")
+        hs_v = k2.number_input("Mezzo spread in punti vol (× vega)", 0.0, 5.0, 0.10, 0.05, key="sg_hsv",
+                               help="Per le opzioni lunghe e lontane dal denaro lo spread si misura meglio in vol.")
+        k3.caption("Il mezzo spread è una stima: il costo vero si legge sul book al momento dell'ordine.")
+        f1, f2, f3, f4 = st.columns(4)
+        fee_o = f1.number_input(f"Opzioni: {CCY} per lotto", 0.0, 1000.0, 0.0, 0.25, key="sg_fee_o",
+                                help="Commissione del broker più quella di borsa e clearing, per contratto.")
+        fee_f = f2.number_input(f"Future: {CCY} per lotto", 0.0, 1000.0, 0.0, 0.25, key="sg_fee_f")
+        fee_min = f3.number_input(f"Minimo per ordine ({CCY})", 0.0, 1000.0, 0.0, 0.5, key="sg_fee_min",
+                                  help="Applicato a ogni gamba: commissione = max(minimo, lotti × tariffa).")
+        fee_ex = f4.number_input(f"Esercizio ITM: {CCY} per lotto", 0.0, 1000.0, 0.0, 0.25, key="sg_fee_ex",
+                                 help="Commissione sulle opzioni che scadono in the money (regolamento cash).")
+        close_fee = st.checkbox("Commissione di chiusura se la posizione si chiude all'orizzonte", True,
+                                key="sg_fee_close")
+        r1, r2 = st.columns(2)
+        regime = r1.radio("Regime di vol per le gambe ancora vive", list(sg.REGIMES), format_func=sg.REGIMES.get,
+                          key="sg_reg")
+        Ts_opt = [vs.T_of(expiry=l.expiry) for l in legs if l.kind in "CP"] or \
+                 [vs.T_of(expiry=l.expiry) for l in legs]
+        T1 = min(Ts_opt)
+        max_d = max(int(T1 * 365) - 1, 0)
+        hd = r2.slider("Orizzonte della curva tratteggiata (giorni da oggi)", 0, max(max_d, 1), 0, key="sg_h",
+                       disabled=max_d < 1)
+    fees = sg.Fees(fee_o, fee_f, fee_min, fee_ex, close_fee)
+    try:
+        priced = sg.price_legs(vs, legs, chain, prod.tick, hs_t, hs_v, multiplier=prod.multiplier, fees=fees)
+        s = sg.summary(vs, priced, regime)
+        hedge = sg.delta_hedge(vs, priced, prod.futures_multiplier, prod.index_futures_code,
+                               max_months=prod.futures_max_months)
+    except Exception as exc:  # gamba non valutabile (strike ≤ 0, scadenza fuori superficie…)
+        fill_definition()
+        st.error(f"Strategia non valutabile: {exc}")
+        return
+    modified = _legs_key(legs) != st.session_state.get("sg_base")
+    fill_definition(sg.simple_explanation(tpl, vs, priced, s, CCY, modified=modified))
+
+    def cash(x):
+        return "illimitato" if np.isinf(x) else f"{x:,.{0 if abs(x) >= 100 else 2}f} {CCY}"
+
+    m = st.columns(6)
+    pe = s["premio netto eseguibile (cash)"]
+    m[0].metric("Premio ai settlement", cash(s["premio netto mark (cash)"]),
+                help="Positivo = da pagare, negativo = incassato.")
+    m[1].metric("Premio eseguibile stimato", cash(pe),
+                delta=f"{pe - s['premio netto mark (cash)']:+,.0f} {CCY}", delta_color="inverse")
+    m[2].metric("Costo di esecuzione", cash(s["costo di esecuzione totale (cash)"]),
+                help="Spread stimato + commissioni di apertura. Chiusura ed esercizio sono nel profilo.")
+    m[3].metric("Profitto massimo", cash(s["profitto massimo (cash)"]))
+    m[4].metric("Perdita massima", cash(abs(s["perdita massima (cash)"])))
+    m[5].metric("P(profitto) risk-neutral", f"{s['P(profitto) risk-neutral']:.0%}")
+
+    prof = sg.profiles(vs, priced, hd / 365.0, regime)
+    lab = "oggi" if hd == 0 else f"tra {hd} giorni"
+    st.plotly_chart(charts.payoff(prof, spot, s["breakeven"], CCY, lab), width="stretch")
+    be = ", ".join(f"{b:,.0f} ({b / s['riferimento'] - 1:+.1%})" for b in s["breakeven"]) or "nessuno"
+    st.caption(f"Linea piena: P&L alla prima scadenza delle opzioni ({T1 * 365:.0f} giorni), con le gambe più lunghe "
+               f"rivalutate sulla superficie; tratteggio: P&L {lab}. Breakeven: {be}. Premio capitalizzato "
+               "all'orizzonte; spread e commissioni (apertura, chiusura, esercizio) inclusi.")
+
+    cols = ["descrizione", "fonte", "stato vol", "vol %", "settlement", "modello", "mezzo spread",
+            "prezzo eseguibile", "premio eseguibile (pti)", "commissioni (cash)", "controvalore (cash)",
+            "esposizione delta (cash)", "delta", "vega", "theta"]
+    st.dataframe(priced[cols].rename(columns=lambda c: c.replace("(cash)", f"({CCY})")).style.format(
+        {"vol %": "{:.2f}", "settlement": "{:,.2f}", "modello": "{:,.2f}", "mezzo spread": "{:,.2f}",
+         "prezzo eseguibile": "{:,.2f}", "premio eseguibile (pti)": "{:,.2f}", f"commissioni ({CCY})": "{:,.2f}",
+         f"controvalore ({CCY})": "{:,.0f}", f"esposizione delta ({CCY})": "{:,.0f}", "delta": "{:+.3f}",
+         "vega": "{:+.2f}", "theta": "{:+.3f}"}, na_rep="–"), width="stretch", hide_index=True)
+
+    sect("Controvalore e copertura delta",
+         f"controvalore = lotti × {prod.multiplier:g} {CCY} × indice; copertura con il future sull'indice")
+    g = st.columns(4)
+    g[0].metric("Lotti negoziati", f"{s['lotti negoziati']:,.{0 if not s['lotti frazionari'] else 2}f}")
+    g[1].metric("Controvalore lordo del sottostante", cash(s["controvalore lordo (cash)"]),
+                help="Somma su opzioni e future di lotti × valore del punto × indice.")
+    g[2].metric("Esposizione delta", cash(s["esposizione delta (cash)"]),
+                help="Importo di indice con la stessa sensibilità della strategia (delta × controvalore).")
+    g[3].metric("Delta per 1% di indice", cash(s["delta (cash per 1% indice)"]))
+    h1, h2, h3, h4 = st.columns(4)
+    fut = hedge["future"]
+    n = hedge["future arrotondati"]
+    h1.metric(f"Copertura: {fut} {pd.Timestamp(hedge['scadenza future']):%b-%y}",
+              f"{'compra' if n > 0 else 'vendi' if n < 0 else 'nessun future'} {abs(n):g}" if n else "–",
+              help=f"Esatti {hedge['future esatti']:+.2f}; valore del punto del future "
+                   f"{hedge['moltiplicatore future']:g} {CCY}."
+                   + (" Future teorico: il prodotto non ha un future sull'indice registrato." if not
+                      prod.futures_multiplier else ""))
+    h2.metric("Controvalore della copertura", cash(abs(hedge["controvalore copertura (cash)"])))
+    h3.metric("Delta residuo per 1% di indice", cash(hedge["delta residuo (cash per 1% indice)"]))
+    h4.metric("Ribilanciamento per +1% di indice", f"{hedge['ribilanciamento per +1% indice (future)']:+.2f} future",
+              help="Dal gamma: quanti future aggiungere (+) o togliere (−) se l'indice sale dell'1%.")
+    if hedge["da rinnovare"]:
+        st.caption(f"Il future {fut} non arriva alla scadenza delle opzioni: la copertura va rinnovata (roll).")
+    if n and st.button(f"➕ Aggiungi la copertura alla strategia ({'+' if n > 0 else ''}{n:g} {fut})",
+                       key="sg_add_hedge"):
+        add = sg.legs_frame([hedge["leg"]])
+        _set_legs(pd.concat([legs_df, add], ignore_index=True), st.session_state["sg_sig"])
+        st.rerun()
+
+    sect("Scenari: indice × vol", f"P&L in {CCY} {lab}, spostamento parallelo della superficie")
+    sc = sg.scenario_grid(vs, priced, hd / 365.0, regime)
+    st.plotly_chart(charts.heatmap(sc, None, diverging=True, fmt=",.0f", unit=f" {CCY}"), width="stretch")
+    g2 = st.columns(3)
+    g2[0].metric("Vega (per punto di vol)", cash(s["vega (cash per 1 pto vol)"]))
+    g2[1].metric("Theta (al giorno)", cash(s["theta (cash per giorno)"]))
+    g2[2].metric("P&L atteso risk-neutral", cash(s["P&L atteso risk-neutral (cash)"]))
+    risky = (np.isinf(s["perdita massima (cash)"]) or s["gambe da modello in ala estrapolata"] > 0
+             or s["lotti frazionari"])
+    explanation(sg.explain(s, priced, CCY, prod.source_label, regime, hedge), "monitor" if risky else "info")
+
+
+def _legs_key(legs) -> list:
+    """Firma delle gambe, per capire se la tabella è stata modificata rispetto al modello."""
+    return [(l.kind, round(float(l.strike), 4), str(l.expiry), round(float(l.qty), 6),
+             None if l.multiplier is None or pd.isna(l.multiplier) else float(l.multiplier)) for l in legs]
+
+
+def _set_legs(df: pd.DataFrame, sig):
+    """Gambe di partenza dell'editor: scadenze come stringhe ISO, nuova chiave per azzerare le modifiche."""
+    df = df.copy()
+    df["scadenza"] = df["scadenza"].astype(str)
+    st.session_state["sg_sig"] = sig
+    st.session_state["sg_legs"] = df
+    st.session_state["sg_ver"] = st.session_state.get("sg_ver", 0) + 1
+
+
 # =========================================================================== BIBLIOGRAFIA
 def panel_bibliography():
     st.subheader("Bibliografia e fonti")
     st.caption("Per ogni misura calcolata e rappresentata nell'app: articoli di riferimento (link DOI, arXiv o "
-               "SSRN) e documentazione ufficiale delle fonti dati (Eurex, STOXX, SIX, BCE, BNS, Cboe, BIS). "
+               "SSRN) e documentazione ufficiale delle fonti dati (Eurex, Euronext, Borsa Italiana, STOXX, SIX, BCE, BNS, Cboe, BIS). "
                "I DOI sono stati verificati sul registro doi.org/Crossref.")
     keys = list(refs_mod.BY_MEASURE)
     cols = st.columns(2, gap="large")
@@ -1156,6 +1655,10 @@ def panel_bibliography():
 # =========================================================================== layout
 if section == "Cruscotto":
     panel_dashboard()
+elif section == "Investimento":
+    panel_investment()
+elif section == "Strategie":
+    panel_strategy()
 elif section == "Bibliografia":
     panel_bibliography()
 else:

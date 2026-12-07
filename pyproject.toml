@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "implyvol"
+dynamic = ["version"]
+description = "Implied volatility surfaces from listed index options (Eurex, Euronext): forwards, SVI/SSVI and other methods, arbitrage checks, analytics and Plotly charts"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Alessandro Caforio" }]
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.0",
+    "scipy>=1.13",
+    "pandas>=2.2",
+    "requests>=2.31",
+    "plotly>=5.20",
+    "tabulate>=0.9",
+    "markdown-it-py>=3.0",
+]
+keywords = ["implied volatility", "volatility surface", "SVI", "SSVI", "options", "Eurex", "quantitative finance"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Intended Audience :: Science/Research",
+    "Topic :: Office/Business :: Financial :: Investment",
+]
+
+[project.optional-dependencies]
+app = ["streamlit>=1.40"]
+notebook = ["nbformat>=5.9", "nbconvert>=7.16", "ipykernel>=6.29"]
+dev = ["pytest>=8"]
+
+[project.urls]
+Repository = "https://github.com/acaforio/implyvol"
+
+[tool.setuptools.dynamic]
+version = { attr = "volsurf.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["volsurf*"]

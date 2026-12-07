@@ -13,7 +13,7 @@ numero di contratti scambiati nel giorno.
   detentori delle opzioni aperte, min_S Σ OIc·max(S−K,0) + Σ OIp·max(K−S,0). È una statistica descrittiva del
   posizionamento, **non** una previsione.
 - Sui prodotti poco liquidi (es. OEDV) i settlement sono spesso privi di scambi: l'OI racconta dove sono
-  concentrate le posizioni (in gran parte blocchi/OTC registrati in Eurex), più che il flusso giornaliero."""
+  concentrate le posizioni (in gran parte blocchi/OTC registrati in borsa), più che il flusso giornaliero."""
 
 
 def oi_matrix(chain: pd.DataFrame, value="open_interest") -> dict:
@@ -71,7 +71,7 @@ def delta_oi(chainA: pd.DataFrame, chainB: pd.DataFrame) -> pd.DataFrame:
 
 
 def explain(chain, bye: pd.DataFrame, mp: pd.DataFrame, spot=None, doi=None, multiplier=10.0,
-            ccy: str = "EUR") -> str:
+            ccy: str = "EUR", exchange: str = "Eurex") -> str:
     tot_c, tot_p = bye["OI call"].sum(), bye["OI put"].sum()
     vol = bye["Vol call"].sum() + bye["Vol put"].sum()
     lines = [f"OI complessivo: **{tot_c:,.0f} call** e **{tot_p:,.0f} put** (P/C {tot_p / max(tot_c, 1):.2f}); "
@@ -89,7 +89,7 @@ def explain(chain, bye: pd.DataFrame, mp: pd.DataFrame, spot=None, doi=None, mul
             lines.append(f"Su {top}: max pain {r['max pain']:.0f}; strike con più OI: call {r['strike call con più OI']:.0f}, "
                          f"put {r['strike put con più OI']:.0f}" + (f" (indice a {spot:.0f})." if spot else "."))
     if vol == 0:
-        lines.append("Nessuno scambio a schermo nel giorno: i settlement sono prezzi teorici Eurex, l'OI resta il "
+        lines.append(f"Nessuno scambio a schermo nel giorno: i settlement sono prezzi teorici {exchange}, l'OI resta il "
                      "dato informativo sul posizionamento.")
     if doi is not None and not doi.empty:
         big = doi.iloc[0]

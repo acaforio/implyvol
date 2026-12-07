@@ -13,12 +13,14 @@ downloads publicly available data from:
   - STOXX Ltd. (index closing levels);
   - European Central Bank (euro area yield curve, €STR);
   - Swiss National Bank (Confederation bond spot rates, SARON).
-Such data remain the property of their respective owners and are subject to their terms of use. Users are
-responsible for complying with those terms.
+Data for Euronext products (CAC 40 and FTSE MIB options and futures) are not downloaded: users import them from
+sources they are entitled to use. Such data remain the property of their respective owners and are subject to their
+terms of use. Users are responsible for complying with those terms.
 
 Trademarks
 ----------
 EURO STOXX®, EURO STOXX 50® and EURO STOXX® Select Dividend 30 are trademarks of STOXX Ltd. DAX® is a trademark of
 Deutsche Börse AG. SMI® and SARON® are trademarks of SIX Group Ltd. Eurex® is a trademark of Deutsche Börse AG.
-ImplyVol is not affiliated with, sponsored or endorsed by any of
-these companies.
+Euronext® and CAC 40® are trademarks of Euronext N.V. or its subsidiaries. FTSE® and FTSE MIB are trademarks of
+the London Stock Exchange Group companies and/or Borsa Italiana S.p.A. ImplyVol is not affiliated with, sponsored
+or endorsed by any of these companies.

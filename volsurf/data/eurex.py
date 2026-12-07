@@ -16,6 +16,7 @@ una sola volta; se Eurex non risponde o non ha più la data si tiene il file esi
 from __future__ import annotations
 
 import json
+import os
 import logging
 import time
 from dataclasses import dataclass
@@ -30,8 +31,47 @@ from ..products import Product, get_product
 log = logging.getLogger(__name__)
 
 BASE_URL = "https://www.eurex.com/api/v1/overallstatistics"
-DEFAULT_CACHE = Path(__file__).resolve().parents[2] / "data" / "cache"
+def _default_cache() -> Path:
+    """Cache su disco: VOLSURF_CACHE se impostata (es. prove con dati sintetici); altrimenti data/cache/ del
+    repository se il package gira dal sorgente (anche con `pip install -e .`); altrimenti ~/.implyvol/cache."""
+    if os.environ.get("VOLSURF_CACHE"):
+        return Path(os.environ["VOLSURF_CACHE"])
+    repo = Path(__file__).resolve().parents[2]
+    if (repo / "pyproject.toml").exists() and (repo / "volsurf").is_dir():
+        return repo / "data" / "cache"
+    return Path.home() / ".implyvol" / "cache"
+
+
+DEFAULT_CACHE = _default_cache()
 USER_AGENT = "Mozilla/5.0 (volsurf research client)"
+
+# Storico da scaricare: numero di sedute (date di trading Eurex) a ritroso dall'ultima disponibile.
+# Unico punto in cui è definito il default di tutta l'app; Product.history_days lo sostituisce per un prodotto.
+DEFAULT_HISTORY_DAYS = 5
+# Minimo: 2 date bastano per le Δ del cruscotto e il confronto tra date, il sentiment ne richiede 3.
+MIN_HISTORY_DAYS = 3
+ALL_DATES = "all"  # valore esplicito per scaricare tutte le date esposte da Eurex (circa 2 mesi)
+
+
+def resolve_history_days(days: int | str | None, product: Product | None = None) -> int | None:
+    """Numero di sedute da scaricare: None → default del prodotto (`history_days`) o DEFAULT_HISTORY_DAYS;
+    "all" → tutte le date disponibili (restituisce None). Valori sotto MIN_HISTORY_DAYS sono un errore."""
+    if isinstance(days, str):
+        if days.strip().lower() == ALL_DATES:
+            return None
+        days = int(days)
+    if days is None:
+        days = (product.history_days if product is not None and product.history_days else DEFAULT_HISTORY_DAYS)
+    days = int(days)
+    if days < MIN_HISTORY_DAYS:
+        raise ValueError(f"Servono almeno {MIN_HISTORY_DAYS} sedute di storico (richieste: {days})")
+    return days
+
+
+def last_sessions(dates, days: int | None) -> list[date]:
+    """Le ultime `days` date (sedute) in ordine crescente; tutte se days è None."""
+    ds = sorted(set(dates))
+    return ds if days is None else ds[-days:]
 
 
 def _fmt(d: date | str) -> str:
@@ -67,7 +107,11 @@ class EurexClient:
     def __init__(self, product: Product | str = "OEDV", cache_dir: Path | str | None = None,
                  pause: float = 0.25, timeout: float = 30.0, offline: bool = False):
         self.product = get_product(product) if isinstance(product, str) else product
+        if self.product.is_file_feed:
+            raise ValueError(f"{self.product.code} non è sull'API Eurex (dati da file): usare "
+                             f"volsurf.data.clients.client_for('{self.product.code}')")
         self.cache_dir = Path(cache_dir) if cache_dir else DEFAULT_CACHE
+        self.source_label = self.product.source_label
         self.pause = pause
         self.timeout = timeout
         self.offline = offline
@@ -266,17 +310,24 @@ class EurexClient:
         return Snapshot(self.product, bd, chain, pd.DataFrame(rows_ov), ov.get("meta", {}))
 
     def history(self, start: date | None = None, end: date | None = None,
-                progress=None, with_futures: bool = True) -> dict[date, Snapshot]:
-        """Snapshot per tutte le date disponibili nell'intervallo (scaricate una sola volta).
+                progress=None, with_futures: bool = True, days: int | str | None = None) -> dict[date, Snapshot]:
+        """Snapshot delle ultime `days` sedute disponibili (date Eurex unite a quelle in cache), scaricate una
+        sola volta: le date già in cache si leggono dal disco (salvo i dati provvisori).
+        days: None → default del prodotto o DEFAULT_HISTORY_DAYS (5); "all" → tutte le date disponibili;
+        minimo MIN_HISTORY_DAYS (3). Con start o end e days=None si prendono tutte le date dell'intervallo;
+        con days esplicito si prendono le ultime `days` sedute dell'intervallo.
         with_futures: scarica anche i future collegati (indice e dividendi) delle stesse date, che servono al
         confronto forward − future e come spot Eurex di riserva."""
-        dates = [d for d in self.trading_dates()
-                 if (start is None or d >= start) and (end is None or d <= end)]
+        if days is None and (start is not None or end is not None):
+            days = ALL_DATES
+        n = resolve_history_days(days, self.product)
+        dates = last_sessions([d for d in self.trading_dates()
+                               if (start is None or d >= start) and (end is None or d <= end)], n)
         futs = [(pid, code) for pid, code in ((self.product.index_futures_id, self.product.index_futures_code),
                                               (self.product.div_futures_id, self.product.div_futures_code))
                 if pid and code] if with_futures else []
         out = {}
-        for i, d in enumerate(sorted(dates)):
+        for i, d in enumerate(dates):
             try:
                 out[d] = self.snapshot(d)
             except Exception as exc:
@@ -304,4 +355,43 @@ def expiry_time(busdate: date, expiry: date) -> float:
     return max(days, 0.5) / 365.0
 
 
-__all__ = ["EurexClient", "Snapshot", "year_fraction", "expiry_time"]
+__all__ = ["EurexClient", "Snapshot", "year_fraction", "expiry_time", "DEFAULT_HISTORY_DAYS",
+           "MIN_HISTORY_DAYS", "ALL_DATES", "resolve_history_days", "last_sessions"]
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Riga di comando: scarica lo storico Eurex in cache.
+
+        python -m volsurf.data.eurex OESX OSMI          # ultime 5 sedute (default) per OESX e OSMI
+        python -m volsurf.data.eurex all --days 10      # ultime 10 sedute per tutti i prodotti
+        python -m volsurf.data.eurex ODAX --days all    # tutte le date esposte da Eurex (circa 2 mesi)
+    """
+    import argparse
+    from ..products import PRODUCTS
+
+    ap = argparse.ArgumentParser(prog="python -m volsurf.data.eurex",
+                                 description="Scarica in cache i settlement Eurex delle ultime sedute.")
+    ap.add_argument("codes", nargs="+", help="codici prodotto (es. OESX) oppure 'all'")
+    ap.add_argument("--days", default=None,
+                    help=f"sedute a ritroso dall'ultima disponibile (minimo {MIN_HISTORY_DAYS}; default: quello del "
+                         f"prodotto o {DEFAULT_HISTORY_DAYS}) oppure 'all'")
+    ap.add_argument("--no-futures", action="store_true", help="non scaricare i future collegati")
+    a = ap.parse_args(argv)
+    every = [c.lower() for c in a.codes] == ["all"]
+    codes = [c for c in PRODUCTS if not PRODUCTS[c].is_file_feed] if every else [c.upper() for c in a.codes]
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
+    for c in codes:
+        if PRODUCTS.get(c) is not None and PRODUCTS[c].is_file_feed:
+            print(f"{c}: dati da file ({PRODUCTS[c].source_label}), niente da scaricare: usare FileClient.import_chain")
+            continue
+        cl = EurexClient(c)
+        n = resolve_history_days(a.days, cl.product)
+        print(f"{c}: {'tutte le date disponibili' if n is None else f'ultime {n} sedute'}", flush=True)
+        got = cl.history(days=a.days, with_futures=not a.no_futures,
+                         progress=lambda i, tot, d: print(f"  {i}/{tot} {d}", flush=True))
+        print(f"{c}: {len(got)} date pronte, {len(cl.cached_dates())} in cache", flush=True)
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

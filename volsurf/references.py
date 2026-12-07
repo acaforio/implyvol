@@ -39,6 +39,21 @@ R = {
                    "https://www.eurex.com/ex-en/markets/idx/country/six/SMI-Options-69710"),
     "six_smi": ("SIX – SMI® (Swiss Market Index): pagina indice e metodologia.",
                 "https://www.six-group.com/en/market-data/indices/switzerland/equity/smi.html"),
+    # Euronext (dati importati da file, vedi data/filefeed.py)
+    "euronext_pxa": ("Euronext – CAC 40® Index Options (PXA), Euronext Paris: specifiche del contratto.",
+                     "https://live.euronext.com/en/resources/contracts-specifications/index-options-cac-40"),
+    "euronext_fce": ("Euronext – CAC 40® Index Futures (FCE): specifiche del contratto.",
+                     "https://live.euronext.com/en/resources/contracts-specifications/index-futures-cac-40"),
+    "euronext_index_rules": ("Euronext – regole e documenti generali degli indici (CAC 40®).",
+                             "https://www.euronext.com/en/indices/index-rules"),
+    "borsa_mibo": ("Borsa Italiana – Opzioni su FTSE MIB index (MIBO), Euronext Derivatives Milan: specifiche "
+                   "contrattuali.", "https://www.borsaitaliana.it/derivati/specifichecontrattuali/mibo.htm"),
+    "borsa_fib": ("Borsa Italiana – Futures su FTSE MIB index (FIB): specifiche contrattuali.",
+                  "https://www.borsaitaliana.it/derivati/specifichecontrattuali/fib.htm"),
+    "borsa_fdiv": ("Borsa Italiana – Futures su FTSE MIB Dividend index (FDIV): specifiche contrattuali.",
+                   "https://www.borsaitaliana.it/derivati/specifichecontrattuali/fdiv.htm"),
+    "borsa_ftsemib": ("Borsa Italiana – Indice FTSE MIB: pagina dell'indice.",
+                      "https://www.borsaitaliana.it/borsa/indici/indici-in-continua/dettaglio.html?indexCode=FTSEMIB&lang=it"),
     "eurex_fsmi": ("Eurex – SMI® Futures (FSMI).", "https://www.eurex.com/ex-en/markets/idx/country/six/SMI-Futures-34674"),
     "eurex_fsmd": ("Eurex – SMI® Dividend Futures (FSMD): dividendi lordi per anno solare.",
                    "https://www.eurex.com/ex-en/markets/did/eqt-idx-div-fut/SMI-Dividend-Futures-946298"),
@@ -114,6 +129,23 @@ R = {
              "*Journal of Business*, 51(4), 621–651.", "https://doi.org/10.1086/296025"),
     "jackwerth": ("Jackwerth, J. C., Rubinstein, M. (1996). Recovering probability distributions from option prices. "
                   "*Journal of Finance*, 51(5), 1611–1631.", "https://doi.org/10.1111/j.1540-6261.1996.tb05219.x"),
+    # verificati il 07/12/2026 (doi.org + titolo su Crossref) per la sezione Investimento
+    "jackwerth00": ("Jackwerth, J. C. (2000). Recovering risk aversion from option prices and realized returns. "
+                    "*Review of Financial Studies*, 13(2), 433–451.", "https://doi.org/10.1093/rfs/13.2.433"),
+    "ait_sahalia_lo": ("Aït-Sahalia, Y., Lo, A. W. (1998). Nonparametric estimation of state-price densities implicit "
+                       "in financial asset prices. *Journal of Finance*, 53(2), 499–547.",
+                       "https://doi.org/10.1111/0022-1082.215228"),
+    "bkm03": ("Bakshi, G., Kapadia, N., Madan, D. (2003). Stock return characteristics, skew laws, and the differential "
+              "pricing of individual equity options. *Review of Financial Studies*, 16(1), 101–143.",
+              "https://doi.org/10.1093/rfs/16.1.0101"),
+    "figlewski10": ("Figlewski, S. (2010). Estimating the implied risk-neutral density for the US market portfolio. In "
+                    "*Volatility and Time Series Econometrics* (Oxford University Press), 323–353.",
+                    "https://doi.org/10.1093/acprof:oso/9780199549498.003.0015"),
+    "bates91": ("Bates, D. S. (1991). The crash of '87: was it expected? The evidence from options markets. *Journal "
+                "of Finance*, 46(3), 1009–1044.", "https://doi.org/10.1111/j.1540-6261.1991.tb03775.x"),
+    "reiswich_wystup": ("Reiswich, D., Wystup, U. (2010). A guide to FX options quoting conventions. *Journal of "
+                        "Derivatives*, 18(2), 58–68 (convenzioni di delta, risk reversal e butterfly).",
+                        "https://doi.org/10.3905/jod.2010.18.2.058"),
     "ddkz": ("Demeterfi, K., Derman, E., Kamal, M., Zou, J. (1999). A guide to volatility and variance swaps. "
              "*Journal of Derivatives*, 6(4), 9–32.", "https://doi.org/10.3905/jod.1999.319129"),
     "carr_wu": ("Carr, P., Wu, L. (2009). Variance risk premiums. *Review of Financial Studies*, 22(3), 1311–1341.",
@@ -158,6 +190,13 @@ R = {
     "frtb": ("BCBS (2019). Minimum capital requirements for market risk (FRTB), d457 – fattori di rischio vega e "
              "scenari di stress.", "https://www.bis.org/bcbs/publ/d457.htm"),
     "bcbs_stress": ("BCBS (2018). Stress testing principles, d450.", "https://www.bis.org/bcbs/publ/d450.htm"),
+    # verificati il 07/12/2026 (doi.org + titolo su Crossref) per lo strategy builder
+    "muravyev_pearson": ("Muravyev, D., Pearson, N. D. (2020). Options trading costs are lower than you think. "
+                         "*Review of Financial Studies*, 33(11), 4973–5014.", "https://doi.org/10.1093/rfs/hhaa010"),
+    "wilkens03": ("Wilkens, S., Erner, C., Röder, K. (2003). The pricing of structured products in Germany. "
+                  "*Journal of Derivatives*, 11(1), 55–69.", "https://doi.org/10.3905/jod.2003.319211"),
+    "natenberg": ("Natenberg, S. (2015). *Option Volatility and Pricing: Advanced Trading Strategies and "
+                  "Techniques*, 2ª ed. McGraw-Hill (strategie di opzioni, spread, payoff e greche).", None),
 }
 
 # misura -> chiavi
@@ -183,6 +222,14 @@ BY_MEASURE: dict[str, list[str]] = {
     "variazioni": ["derman_regimes", "cont_fonseca", "skiadopoulos"],
     "esposizioni": ["nppw21", "barbon"],
     "stress": ["frtb", "bcbs_stress", "derman_regimes"],
+    "inv_regime": ["bollerslev", "carr_wu", "bates91", "bkm03", "derman_regimes"],
+    "inv_movimento": ["burghardt", "ddkz", "black76"],
+    "inv_asimmetria": ["bl78", "ait_sahalia_lo", "jackwerth", "jackwerth00", "figlewski10", "bkm03", "bates91",
+                       "reiswich_wystup"],
+    "inv_tempo": ["ddkz", "gatheral_book"],
+    "inv_prezzo": ["carr_wu", "bollerslev", "black76"],
+    "inv_applicazioni": ["jackwerth00", "bates91", "bl78", "black76"],
+    "strategie": ["natenberg", "black76", "bl78", "derman_regimes", "muravyev_pearson", "wilkens03", "@product"],
 }
 
 TITLES = {
@@ -193,6 +240,10 @@ TITLES = {
     "localvol": "Volatilità locale", "realizzata": "Volatilità realizzata", "qualita": "Qualità dei dati",
     "oi": "Open interest e volumi", "sentiment": "Sentiment e flussi dall'open interest", "variazioni": "Variazioni tra date e PCA", "esposizioni": "Esposizioni gamma/vega",
     "stress": "Scenari di stress",
+    "inv_regime": "Investimento – sintesi del regime", "inv_movimento": "Investimento – movimento atteso",
+    "inv_asimmetria": "Investimento – asimmetria e probabilità", "inv_tempo": "Investimento – term structure ed eventi",
+    "inv_prezzo": "Investimento – VRP e costo delle coperture", "inv_applicazioni": "Investimento – applicazioni",
+    "strategie": "Strategy builder: prezzi, costi e payoff",
 }
 
 
@@ -202,7 +253,44 @@ PRODUCT_REFS: dict[str, dict[str, list[str]]] = {
     "OESX": {"@product": ["eurex_oesx"], "@index": ["stoxx_sx5e"], "@futures": ["eurex_fesx", "eurex_fexd"]},
     "OSMI": {"@product": ["eurex_osmi"], "@index": ["six_smi"], "@futures": ["eurex_fsmi", "eurex_fsmd"]},
     "ODAX": {"@product": ["eurex_odax"], "@index": ["stoxx_dax"], "@futures": ["eurex_fdax"]},
+    "PXA": {"@product": ["euronext_pxa"], "@index": ["euronext_index_rules"], "@futures": ["euronext_fce"]},
+    "MIBO": {"@product": ["borsa_mibo"], "@index": ["borsa_ftsemib"], "@futures": ["borsa_fib", "borsa_fdiv"]},
 }
+
+# Indici settoriali EURO STOXX® (link verificati il 07/12/2026): codice → (settore, pagina opzioni, codice indice,
+# future sull'indice (codice, pagina), future sui dividendi (codice, pagina) o None)
+_EUREX = "https://www.eurex.com/ex-en/markets/"
+_SECTORS = {
+    "OESB": ("Banks", "Banks-Options-253752", "SX7E", ("FESB", "Banks-Futures-947318"),
+             ("FEBD", "Banks-Dividend-Futures-946294")),
+    "OEST": ("Telecommunications", "Telecommunications-Options-253946", "SXKE",
+             ("FEST", "Telecommunications-Futures-947328"), ("FETD", "Telecommunications-Dividend-Futures-946326")),
+    "OESF": ("Financial Services", "Financial-Services-Options-253832", "SXFE",
+             ("FESF", "Financial-Services-Futures-947456"), None),
+    "OESH": ("Health Care", "Health-Care-Options-253854", "SXDE", ("FESH", "Health-Care-Futures-947438"), None),
+    "OESI": ("Insurance", "Insurance-Options-253874", "SXIE", ("FESI", "Insurance-Futures-947304"),
+             ("FEID", "Insurance-Dividend-Futures-946286")),
+    "OESY": ("Technology", "Technology-Options-253944", "SX8E", ("FESY", "Technology-Futures-947452"), None),
+    "OESJ": ("Energy", "Energy-Options-2238682", "SXENP", ("FESJ", "Energy-Futures-2238550"), None),
+    "OESU": ("Utilities", "Utilities-Options-253992", "SX6E", ("FESU", "Utilities-Futures-947268"),
+             ("FEUD", "Utilities-Dividend-Futures-946278")),
+}
+for _code, (_sec, _opt, _idx, _fut, _div) in _SECTORS.items():
+    R[f"eurex_{_code.lower()}"] = (f"Eurex – EURO STOXX® {_sec} Options ({_code}): specifiche del contratto e "
+                                   "statistiche.", f"{_EUREX}idx/stx/sectors/eso/EURO-STOXX-{_opt}")
+    R[f"stoxx_{_idx.lower()}"] = (f"STOXX – EURO STOXX® {_sec} ({_idx}): pagina indice, metodologia e dati storici.",
+                                  f"https://www.stoxx.com/index/{_idx.lower()}/")
+    R[f"eurex_{_fut[0].lower()}"] = (f"Eurex – EURO STOXX® {_sec} Futures ({_fut[0]}).",
+                                     f"{_EUREX}idx/stx/sectors/esf/EURO-STOXX-{_fut[1]}")
+    futs = [f"eurex_{_fut[0].lower()}"]
+    if _div:
+        R[f"eurex_{_div[0].lower()}"] = (f"Eurex – EURO STOXX® {_sec} Dividend Futures ({_div[0]}): dividendi lordi "
+                                         "per anno solare.", f"{_EUREX}did/eqt-idx-div-fut/EURO-STOXX-{_div[1]}")
+        futs.append(f"eurex_{_div[0].lower()}")
+    PRODUCT_REFS[_code] = {"@product": [f"eurex_{_code.lower()}"], "@index": [f"stoxx_{_idx.lower()}"],
+                           "@futures": futs}
+del _code, _sec, _opt, _idx, _fut, _div, futs
+
 RATE_REFS: dict[str, list[str]] = {
     "EUR": ["ecb_yc", "ecb_estr", "ecb_portal"],
     "CHF": ["snb_spot", "snb_saron", "six_saron"],

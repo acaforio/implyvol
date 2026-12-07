@@ -52,8 +52,9 @@ class ExternalData:
     futures_header: dict | None = None
     div_futures: pd.DataFrame | None = None
     rates: object | None = None            # data.rates.RateCurve della valuta del prodotto
-    eurex_spot: float | None = None
+    eurex_spot: float | None = None       # chiusura del sottostante pubblicata dalla borsa (o importata)
     currency: str = "EUR"
+    exchange: str = "Eurex"               # borsa delle opzioni, per i testi
     index_futures_code: str = ""
     div_futures_code: str = ""
     total_return: bool = False
@@ -264,27 +265,32 @@ def parity_consistency(points: pd.DataFrame, tick: float = 0.1) -> dict:
 # --------------------------------------------------------------------------- spiegazione
 def explain(rt, ft, pdv, repo, spot_ref, ext: ExternalData, discount_label: str, consistency=None,
             spot_label: str = "STOXX") -> str:
-    """spot_ref: spot della fonte principale (spot_label, es. STOXX) da confrontare con la chiusura Eurex."""
+    """spot_ref: spot della fonte principale (spot_label, es. STOXX) da confrontare con la chiusura della borsa."""
+    ex = ext.exchange
     L = []
     rc = ext.rates
     fut = ext.index_futures_code or "sull'indice"
     dfut = ext.div_futures_code or "sui dividendi"
-    if spot_ref and ext.eurex_spot and spot_label.lower() != "eurex":
-        L.append(f"**Spot**: {spot_label} {spot_ref:,.2f}, Eurex {ext.eurex_spot:,.2f} "
+    if spot_ref and ext.eurex_spot and spot_label.lower() not in ("eurex", ex.lower()) \
+            and not spot_label.lower().startswith("chiusura"):
+        L.append(f"**Spot**: {spot_label} {spot_ref:,.2f}, {ex} {ext.eurex_spot:,.2f} "
                  f"({'coincidenti' if abs(spot_ref - ext.eurex_spot) < 0.01 else f'differenza {spot_ref - ext.eurex_spot:+.2f}'}).")
     elif ext.eurex_spot:
         L.append(f"**Spot**: chiusura del sottostante pubblicata da Eurex {ext.eurex_spot:,.2f} (unica fonte pubblica "
-                 "gratuita disponibile per questo sottostante; si può forzare o importare uno storico da CSV).")
+                 "gratuita disponibile per questo sottostante; si può forzare o importare uno storico da CSV)."
+                 if ex == "Eurex" else
+                 f"**Spot**: chiusura del sottostante importata con i settlement {ex} {ext.eurex_spot:,.2f} (si può "
+                 "forzare o importare uno storico da CSV).")
     if "tasso curva esterna" in rt:
         s = rt["spread opzioni − curva esterna (bp)"]
         name = rc.curve_short
         L.append(f"**Tassi**: il tasso implicito nelle opzioni va da {rt['tasso opzioni'].min():.2%} a "
                  f"{rt['tasso opzioni'].max():.2%}; la curva {name} ({rc.curve_date}) da {rt['tasso curva esterna'].min():.2%} a "
                  f"{rt['tasso curva esterna'].max():.2%}. Spread medio {s.mean():+.0f} bp (tra {s.min():+.0f} e {s.max():+.0f}). "
-                 + (f"Il tasso di sconto del settlement Eurex è vicino alla curva governativa {name}."
+                 + (f"Il tasso di sconto del settlement {ex} è vicino alla curva governativa {name}."
                     if abs(s.mean()) < 25 else
-                    f"Il tasso di sconto del settlement Eurex si discosta dalla curva {name}: riflette una curva "
-                    "interbancaria/swap o un'ipotesi di Eurex. Per il pricing va scelto coerentemente (vedi selettore "
+                    f"Il tasso di sconto del settlement {ex} si discosta dalla curva {name}: riflette una curva "
+                    f"interbancaria/swap o un'ipotesi di {ex}. Per il pricing va scelto coerentemente (vedi selettore "
                     "'Sconto')."))
     if rc is not None and rc.overnight is not None:
         L.append(f"{rc.overnight_name} overnight {rc.overnight:.3%} ({rc.overnight_date}).")

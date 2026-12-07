@@ -16,7 +16,7 @@ DEFINITION = """**Qualità dei dati all'import.** Prima di costruire la superfic
 settlement scaricati siano completi e coerenti:
 - *completezza*: scadenze presenti rispetto al giorno precedente, strike con call **e** put, numero minimo di strike;
 - *settlement stantii*: prezzi identici per N giorni consecutivi (tipico di strike/scadenze senza aggiornamento del modello);
-- *data*: la data di business deve essere un giorno lavorativo pubblicato da Eurex;
+- *data*: la data di business deve essere un giorno lavorativo pubblicato dalla borsa;
 - *vincoli di prezzo*: prezzo ≥ valore intrinseco scontato e ≤ limite superiore (DF·F per le call, DF·K per le put);
   prezzi vicini al tick (0,1 punti) hanno vol implicita poco affidabile;
 - *parità put-call*: residui della regressione C−P = DF·(F−K) oltre 3 tick = prezzi incoerenti tra call e put;
@@ -161,7 +161,7 @@ def save_report(rep: QualityReport, client) -> None:
     p.write_text(rep.to_json(), encoding="utf-8")
 
 
-def explain(rep: QualityReport) -> str:
+def explain(rep: QualityReport, exchange: str = "Eurex") -> str:
     c = rep.status_counts
     n = len(rep.by_expiry)
     lines = [f"Su {n} scadenze: **{c.get('pulito', 0)} pulite**, **{c.get('con riserve', 0)} con riserve**, "
@@ -173,7 +173,7 @@ def explain(rep: QualityReport) -> str:
         lines.append("Segnalazioni per tipo: " + ", ".join(f"{k} ({v})" for k, v in top.items()) + ".")
         if "dividendi impliciti" in top:
             lines.append("Un PV dei dividendi che **cala** tra due scadenze implica un dividendo negativo: di solito "
-                         "indica che Eurex ha settlato una scadenza (spesso quella di giugno, meno liquida) con "
+                         f"indica che {exchange} ha settlato una scadenza (spesso quella di giugno, meno liquida) con "
                          "ipotesi di dividendo non allineate. La vol implicita di quella scadenza resta corretta "
                          "rispetto al **suo** forward, ma per un pricer di strutturati conviene usare una curva "
                          "dividendi lisciata.")
@@ -182,6 +182,7 @@ def explain(rep: QualityReport) -> str:
                          "su un prezzo di 0,2 è un errore del 25%.")
     else:
         lines.append("Nessuna anomalia rilevata: i settlement sono coerenti tra call e put e con i limiti di prezzo.")
-    lines.append("Nota: i settlement di strike non scambiati sono calcolati da Eurex con il proprio modello "
-                 "(Black-76): sono coerenti ma riflettono le ipotesi di Eurex, non transazioni.")
+    lines.append(f"Nota: i settlement di strike non scambiati sono calcolati da {exchange} con il proprio modello"
+                 f"{' (Black-76)' if exchange == 'Eurex' else ''}: sono coerenti ma riflettono le ipotesi di "
+                 f"{exchange}, non transazioni.")
     return "\n\n".join(lines)
